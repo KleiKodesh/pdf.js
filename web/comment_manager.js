@@ -15,6 +15,7 @@
 
 import {
   AnnotationEditorType,
+  AnnotationLayer,
   applyOpacity,
   CSSConstants,
   findContrastColor,
@@ -48,9 +49,15 @@ class CommentManager {
     hasForcedColors,
     globalAbortSignal
   ) {
-    const dateFormat = new Intl.DateTimeFormat(undefined, {
+    const intlDateFormat = new Intl.DateTimeFormat(undefined, {
       dateStyle: "long",
     });
+    // The application's own date text (AnnotationLayer.dateFormatter),
+    // else the localized one.
+    const dateFormat = {
+      format: date =>
+        AnnotationLayer.dateFormatter?.(date) ?? intlDateFormat.format(date),
+    };
     this.dialogElement = commentDialog.dialog;
     this.#dialog = new CommentDialog(
       commentDialog,

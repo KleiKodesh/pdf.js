@@ -3009,14 +3009,19 @@ class PopupElement {
     if (this.#dateObj) {
       const modificationDate = this._ownerDocument.createElement("time");
       modificationDate.className = "popupDate";
-      modificationDate.setAttribute(
-        "data-l10n-id",
-        "pdfjs-annotation-date-time-string"
-      );
-      modificationDate.setAttribute(
-        "data-l10n-args",
-        JSON.stringify({ dateObj: this.#dateObj.valueOf() })
-      );
+      const formatDate = AnnotationLayer.dateFormatter;
+      if (formatDate) {
+        modificationDate.textContent = formatDate(this.#dateObj);
+      } else {
+        modificationDate.setAttribute(
+          "data-l10n-id",
+          "pdfjs-annotation-date-time-string"
+        );
+        modificationDate.setAttribute(
+          "data-l10n-args",
+          JSON.stringify({ dateObj: this.#dateObj.valueOf() })
+        );
+      }
       modificationDate.dateTime = this.#dateObj.toISOString();
       header.append(modificationDate);
     }
@@ -4133,6 +4138,14 @@ class AnnotationLayer {
   #hasAriaAttributesFromStructTree = false;
 
   zIndex = 0;
+
+  /**
+   * An application's own date text for the popups of notes and comments:
+   * a function (Date) => string. When it is set it replaces the localized
+   * `DATETIME(...)` string PDF.js would show; `null` keeps PDF.js's own.
+   * @type {((date: Date) => string) | null}
+   */
+  static dateFormatter = null;
 
   constructor({
     div,
