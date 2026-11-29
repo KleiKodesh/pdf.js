@@ -208,8 +208,12 @@ class DrawLayer {
 
   static #selectionId = 0;
 
-  /** @type {AbortController | null} */
-  static #selectionChangeAC = null;
+  /**
+   * The `selectionchange` listeners of each document the text layers are in
+   * (the pages may be drawn in a window other than the script's own).
+   * @type {Map<Document, AbortController>}
+   */
+  static #selectionChangeACs = new Map();
 
   /** @type {Set<HTMLDivElement>} */
   static #selections = new Set();
@@ -249,7 +253,7 @@ class DrawLayer {
         if (
           !this.#parent ||
           !this.#textLayer?.isConnected ||
-          !DrawLayer.#hasSelection()
+          !DrawLayer.#hasSelection(this.#textLayer.ownerDocument)
         ) {
           return;
         }
@@ -259,7 +263,7 @@ class DrawLayer {
               node.nodeType === Node.ELEMENT_NODE &&
               node.classList.contains("endOfContent")
             ) {
-              DrawLayer.#selectionChange();
+              DrawLayer.#selectionChange(this.#textLayer.ownerDocument);
               return;
             }
           }
@@ -267,24 +271,26 @@ class DrawLayer {
       });
       this.#textLayerObserver.observe(textLayer, { childList: true });
 
-      if (DrawLayer.#selectionChangeAC === null) {
-        DrawLayer.#selectionChangeAC = new AbortController();
-        const { signal } = DrawLayer.#selectionChangeAC;
-        document.addEventListener(
+      const doc = textLayer.ownerDocument;
+      if (!DrawLayer.#selectionChangeACs.has(doc)) {
+        const ac = new AbortController();
+        DrawLayer.#selectionChangeACs.set(doc, ac);
+        const { signal } = ac;
+        doc.addEventListener(
           "selectionchange",
-          DrawLayer.#selectionChange.bind(DrawLayer),
+          () => DrawLayer.#selectionChange(doc),
           { signal }
         );
         // Track pointer selection state to preserve selections during
         // cross-boundary drags.
-        document.addEventListener(
+        doc.addEventListener(
           "pointerdown",
           () => {
             DrawLayer.#isSelecting = true;
           },
           { signal }
         );
-        document.addEventListener(
+        doc.addEventListener(
           "pointerup",
           () => {
             DrawLayer.#isSelecting = false;
@@ -293,7 +299,7 @@ class DrawLayer {
         );
         // If the pointer is released outside the window, we may not get a
         // corresponding `pointerup` event.
-        window.addEventListener(
+        doc.defaultView.addEventListener(
           "blur",
           () => {
             DrawLayer.#isSelecting = false;
@@ -310,8 +316,11 @@ class DrawLayer {
       // A new text layer just became live (e.g. its page was scrolled into
       // view). If a selection already exists, redraw overlays so that the
       // selection extends into this newly-rendered text layer.
-      if (this.#textLayer?.isConnected && DrawLayer.#hasSelection()) {
-        DrawLayer.#selectionChange();
+      if (
+        this.#textLayer?.isConnected &&
+        DrawLayer.#hasSelection(this.#textLayer.ownerDocument)
+      ) {
+        DrawLayer.#selectionChange(this.#textLayer.ownerDocument);
       }
       return;
     }
@@ -349,8 +358,8 @@ class DrawLayer {
    * @returns {boolean}
    *   Whether there is a non-collapsed document selection.
    */
-  static #hasSelection() {
-    const selection = document.getSelection();
+  static #hasSelection(doc) {
+    const selection = doc.getSelection();
     return !!selection && !selection.isCollapsed;
   }
 
@@ -358,10 +367,12 @@ class DrawLayer {
    * @returns {Array<Element>}
    *   Connected text layers sorted in document order.
    */
-  static #getOrderedTextLayers() {
+  static #getOrderedTextLayers(doc) {
     return this.#textLayerSet
       .keys()
-      .filter(textLayer => textLayer.isConnected)
+      .filter(
+        textLayer => textLayer.isConnected && textLayer.ownerDocument === doc
+      )
       .toArray()
       .sort(compareTextLayers);
   }
@@ -374,18 +385,20 @@ class DrawLayer {
    * @returns {undefined}
    *   Nothing.
    */
-  static #selectionChange() {
-    const selection = document.getSelection();
+  static #selectionChange(doc) {
+    const selection = doc.getSelection();
     if (!selection || selection.isCollapsed) {
       for (const root of this.#selections) {
-        root.remove();
+        if (root.ownerDocument === doc) {
+          root.remove();
+          this.#selections.delete(root);
+        }
       }
-      this.#selections.clear();
       return;
     }
     /** @type {WeakMap<Node, SelectionRotator>} */
     const rotators = new WeakMap();
-    const orderedTextLayers = this.#getOrderedTextLayers();
+    const orderedTextLayers = this.#getOrderedTextLayers(doc);
     /** @type {Array<[Range, Element]>} */
     const ranges = [];
     for (let i = 0, ii = selection.rangeCount; i < ii; i++) {
@@ -514,7 +527,7 @@ class DrawLayer {
         if (!firstNode) {
           continue;
         }
-        const subRange = document.createRange();
+        const subRange = doc.createRange();
         if (textLayer === startTextLayer) {
           subRange.setStart(startContainer, startOffset);
         } else {
@@ -597,7 +610,7 @@ class DrawLayer {
       if (!div) {
         const clipPathId = `clip_selection_${DrawLayer.#selectionId++}`;
 
-        div = document.createElement("div");
+        div = textLayer.ownerDocument.createElement("div");
         div.className = "selection";
         div.style.clipPath = `url(#${clipPathId})`;
 
@@ -843,9 +856,16 @@ class DrawLayer {
         DrawLayer.#cleanupTextLayerSelection(this.#textLayer);
         DrawLayer.#textLayers.delete(this.#textLayer);
         DrawLayer.#textLayerSet.delete(this.#textLayer);
+        const doc = this.#textLayer.ownerDocument;
+        if (
+          !DrawLayer.#textLayerSet
+            .keys()
+            .some(layer => layer.ownerDocument === doc)
+        ) {
+          DrawLayer.#selectionChangeACs.get(doc)?.abort();
+          DrawLayer.#selectionChangeACs.delete(doc);
+        }
         if (DrawLayer.#textLayerSet.size === 0) {
-          DrawLayer.#selectionChangeAC?.abort();
-          DrawLayer.#selectionChangeAC = null;
           DrawLayer.#isSelecting = false;
         }
       }

@@ -346,7 +346,9 @@ class PDFViewer {
 
       if (
         this.container.offsetParent &&
-        getComputedStyle(this.container).position !== "absolute"
+        this.container.ownerDocument.defaultView.getComputedStyle(
+          this.container
+        ).position !== "absolute"
       ) {
         throw new Error("The `container` must be absolutely positioned.");
       }
@@ -469,6 +471,27 @@ class PDFViewer {
   }
 
   /**
+   * Cancel the drawing of every page (and its detail view) that is running or
+   * paused, and put it back to "not drawn", so it draws again when shown. Use
+   * it after a scroll jump, so the pages left behind stop competing with the
+   * new place.
+   */
+  cancelPendingRenders() {
+    for (const pageView of this._pages ?? []) {
+      for (const view of [pageView, pageView.detailView]) {
+        if (
+          view &&
+          (view.renderingState === RenderingStates.RUNNING ||
+            view.renderingState === RenderingStates.PAUSED)
+        ) {
+          view.cancelRendering();
+          view.renderingState = RenderingStates.INITIAL;
+        }
+      }
+    }
+  }
+
+  /**
    * Free a page's drawing (canvas, layers) and its page data; it draws again
    * when it is shown next.
    * @param {number} pageNumber - The page number, starting at 1.
@@ -502,7 +525,7 @@ class PDFViewer {
    * Clear text selections within the viewer.
    */
   clearSelection() {
-    const selection = document.getSelection();
+    const selection = this.container.ownerDocument.getSelection();
     if (!selection || selection.isCollapsed) {
       return;
     }
@@ -875,7 +898,7 @@ class PDFViewer {
   }
 
   #copyCallback(textLayerMode, event) {
-    const selection = document.getSelection();
+    const selection = this.container.ownerDocument.getSelection();
     const { focusNode, anchorNode } = selection;
     if (
       anchorNode &&
@@ -908,7 +931,7 @@ class PDFViewer {
 
       const keydownAC = new AbortController(),
         interruptAC = new AbortController();
-      window.addEventListener(
+      this.container.ownerDocument.defaultView.addEventListener(
         "keydown",
         ev => {
           if (ev.key === "Escape") {
@@ -1049,7 +1072,7 @@ class PDFViewer {
 
         if (textLayerMode !== TextLayerMode.DISABLE) {
           const element = (this.#hiddenCopyElement =
-            document.createElement("div"));
+            this.container.ownerDocument.createElement("div"));
           element.id = "hiddenCopyElement";
           element.style.cssText =
             "position:absolute;top:0;left:0;width:0;height:0;display:none";
@@ -1209,7 +1232,7 @@ class PDFViewer {
           this._scriptingManager?.setDocument(pdfDocument); // Enable scripting.
 
           if (this.#hiddenCopyElement) {
-            document.addEventListener(
+            this.container.ownerDocument.addEventListener(
               "copy",
               this.#copyCallback.bind(this, textLayerMode),
               { signal }
@@ -1329,7 +1352,7 @@ class PDFViewer {
         this._scrollMode === ScrollMode.PAGE ? null : this.viewer;
       if (viewerElement) {
         this.#annotationEditorUIManager?.startUpdatePages();
-        const fragment = document.createDocumentFragment();
+        const fragment = this.container.ownerDocument.createDocumentFragment();
         for (let i = 0, ii = this.#savedPageViews.length; i < ii; i++) {
           const page = this.#savedPageViews[i];
           page.updatePageNumber(i + 1);
@@ -1392,7 +1415,7 @@ class PDFViewer {
     const viewerElement =
       this._scrollMode === ScrollMode.PAGE ? null : this.viewer;
     if (viewerElement) {
-      const fragment = document.createDocumentFragment();
+      const fragment = this.container.ownerDocument.createDocumentFragment();
       for (const { div } of newPages) {
         fragment.append(div);
       }
@@ -1507,11 +1530,11 @@ class PDFViewer {
       }
 
       // Finally, append the new pages to the viewer and apply the spreadMode.
-      const spread = document.createElement("div");
+      const spread = this.container.ownerDocument.createElement("div");
       spread.className = "spread";
 
       if (this.isInPresentationMode) {
-        const dummyPage = document.createElement("div");
+        const dummyPage = this.container.ownerDocument.createElement("div");
         dummyPage.className = "dummyPage";
         spread.append(dummyPage);
       }
@@ -2140,7 +2163,10 @@ class PDFViewer {
   }
 
   get _isContainerRtl() {
-    return getComputedStyle(this.container).direction === "rtl";
+    return (
+      this.container.ownerDocument.defaultView.getComputedStyle(this.container)
+        .direction === "rtl"
+    );
   }
 
   get isInPresentationMode() {
@@ -2521,7 +2547,7 @@ class PDFViewer {
         let spread = null;
         for (let i = 0, ii = pages.length; i < ii; ++i) {
           if (spread === null) {
-            spread = document.createElement("div");
+            spread = this.container.ownerDocument.createElement("div");
             spread.className = "spread";
             viewer.append(spread);
           } else if (i % 2 === parity) {

@@ -228,7 +228,7 @@ class StampEditor extends AnnotationEditor {
       return;
     }
 
-    const input = document.createElement("input");
+    const input = this._ownerDocument.createElement("input");
     if (typeof PDFJSDev !== "undefined" && PDFJSDev.test("TESTING")) {
       input.hidden = true;
       input.id = "stampEditorFileInput";
@@ -443,7 +443,7 @@ class StampEditor extends AnnotationEditor {
     }
 
     this._uiManager.enableWaiting(false);
-    const canvas = (this.#canvas = document.createElement("canvas"));
+    const canvas = (this.#canvas = this._ownerDocument.createElement("canvas"));
     canvas.setAttribute("role", "img");
     this.addContainer(canvas);
 
@@ -512,7 +512,7 @@ class StampEditor extends AnnotationEditor {
         height = Math.floor(bitmapHeight * ratio);
       }
 
-      canvas = document.createElement("canvas");
+      canvas = this._ownerDocument.createElement("canvas");
       const scaledWidth = (canvas.width = Math.ceil(width * outputScale.sx));
       const scaledHeight = (canvas.height = Math.ceil(height * outputScale.sy));
 
@@ -692,7 +692,7 @@ class StampEditor extends AnnotationEditor {
       }
       // We convert to a data url because it's sync and the url can live in the
       // clipboard.
-      const canvas = document.createElement("canvas");
+      const canvas = this._ownerDocument.createElement("canvas");
       ({ width: canvas.width, height: canvas.height } = this.#bitmap);
       const ctx = canvas.getContext("2d");
       ctx.drawImage(this.#bitmap, 0, 0);

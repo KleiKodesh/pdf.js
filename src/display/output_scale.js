@@ -17,8 +17,12 @@
  * Scale factors for the canvas, necessary with HiDPI displays.
  */
 class OutputScale {
-  constructor() {
-    const { pixelRatio } = OutputScale;
+  /**
+   * @param {Window} [ownerWindow] - The window the canvas is drawn in; the
+   *   global one by default.
+   */
+  constructor(ownerWindow = globalThis) {
+    const pixelRatio = OutputScale.pixelRatioOf(ownerWindow);
 
     /**
      * @type {number} Horizontal scale.
@@ -77,13 +81,17 @@ class OutputScale {
     return globalThis.devicePixelRatio || 1;
   }
 
-  static capPixels(maxPixels, capAreaFactor) {
+  static pixelRatioOf(ownerWindow) {
+    return (ownerWindow ?? globalThis).devicePixelRatio || 1;
+  }
+
+  static capPixels(maxPixels, capAreaFactor, ownerWindow = globalThis) {
     if (capAreaFactor >= 0) {
       const winPixels = Math.ceil(
         (typeof PDFJSDev !== "undefined" && PDFJSDev.test("TESTING")
           ? window.innerWidth * window.innerHeight
-          : window.screen.availWidth * window.screen.availHeight) *
-          this.pixelRatio ** 2 *
+          : ownerWindow.screen.availWidth * ownerWindow.screen.availHeight) *
+          this.pixelRatioOf(ownerWindow) ** 2 *
           (1 + capAreaFactor / 100)
       );
       return maxPixels > 0 ? Math.min(maxPixels, winPixels) : winPixels;

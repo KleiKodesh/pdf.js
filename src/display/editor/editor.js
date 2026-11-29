@@ -239,6 +239,16 @@ class AnnotationEditor {
     fakeEditor._uiManager.addToAnnotationStorage(fakeEditor);
   }
 
+  // The document and window the editor is drawn in (the viewer may live in a
+  // window other than the script's own).
+  get _ownerDocument() {
+    return (this.div ?? this.parent?.div)?.ownerDocument ?? document;
+  }
+
+  get _ownerWindow() {
+    return this._ownerDocument.defaultView ?? window;
+  }
+
   /**
    * Initialize the l10n stuff for this type of editor.
    * @param {object} l10n
@@ -803,7 +813,7 @@ class AnnotationEditor {
     if (this.#resizersDiv) {
       return;
     }
-    this.#resizersDiv = document.createElement("div");
+    this.#resizersDiv = this._ownerDocument.createElement("div");
     this.#resizersDiv.classList.add("resizers");
     // When the resizers are used with the keyboard, they're focusable, hence
     // we want to have them in this order (top left, top middle, top right, ...)
@@ -822,7 +832,7 @@ class AnnotationEditor {
         ];
     const signal = this._uiManager._signal;
     for (const name of classes) {
-      const div = document.createElement("div");
+      const div = this._ownerDocument.createElement("div");
       this.#resizersDiv.append(div);
       div.classList.add("resizer", name);
       div.setAttribute("data-resizer-name", name);
@@ -856,17 +866,19 @@ class AnnotationEditor {
     const signal = this._uiManager.combinedSignal(ac);
 
     this.parent.togglePointerEvents(false);
-    window.addEventListener(
+    this._ownerWindow.addEventListener(
       "pointermove",
       this.#resizerPointermove.bind(this, name),
       { passive: true, capture: true, signal }
     );
-    window.addEventListener(
+    this._ownerWindow.addEventListener(
       "touchmove",
       stopEvent /* Prevent the page from scrolling */,
       { passive: false, signal }
     );
-    window.addEventListener("contextmenu", noContextMenu, { signal });
+    this._ownerWindow.addEventListener("contextmenu", noContextMenu, {
+      signal,
+    });
     this.#savedDimensions = {
       savedX: this.x,
       savedY: this.y,
@@ -876,7 +888,7 @@ class AnnotationEditor {
     const savedParentCursor = this.parent.div.style.cursor;
     const savedCursor = this.div.style.cursor;
     this.div.style.cursor = this.parent.div.style.cursor =
-      window.getComputedStyle(event.target).cursor;
+      this._ownerWindow.getComputedStyle(event.target).cursor;
 
     const pointerUpCallback = () => {
       ac.abort();
@@ -888,10 +900,12 @@ class AnnotationEditor {
 
       this.#addResizeToUndoStack();
     };
-    window.addEventListener("pointerup", pointerUpCallback, { signal });
+    this._ownerWindow.addEventListener("pointerup", pointerUpCallback, {
+      signal,
+    });
     // If the user switches to another window (with alt+tab), then we end the
     // resize session.
-    window.addEventListener("blur", pointerUpCallback, { signal });
+    this._ownerWindow.addEventListener("blur", pointerUpCallback, { signal });
   }
 
   #resize(x, y, width, height) {
@@ -1358,7 +1372,7 @@ class AnnotationEditor {
    * @returns {HTMLDivElement | null}
    */
   render() {
-    const div = (this.div = document.createElement("div"));
+    const div = (this.div = this._ownerDocument.createElement("div"));
     div.setAttribute("data-editor-rotation", (360 - this.rotation) % 360);
     div.className = this.name;
     div.setAttribute("id", this.id);
@@ -1527,7 +1541,7 @@ class AnnotationEditor {
       this.#prevDragY = event.clientY;
       this.#dragPointerId = event.pointerId;
       this.#dragPointerType = event.pointerType;
-      window.addEventListener(
+      this._ownerWindow.addEventListener(
         "pointermove",
         e => {
           if (!hasDraggingStarted) {
@@ -1559,12 +1573,12 @@ class AnnotationEditor {
         },
         opts
       );
-      window.addEventListener(
+      this._ownerWindow.addEventListener(
         "touchmove",
         stopEvent /* Prevent the page from scrolling */,
         opts
       );
-      window.addEventListener(
+      this._ownerWindow.addEventListener(
         "pointerdown",
         // If the user drags with one finger and then clicks with another.
         e => {
@@ -1590,11 +1604,13 @@ class AnnotationEditor {
       }
       stopEvent(e);
     };
-    window.addEventListener("pointerup", pointerUpCallback, { signal });
+    this._ownerWindow.addEventListener("pointerup", pointerUpCallback, {
+      signal,
+    });
     // If the user is using alt+tab during the dragging session, the pointerup
     // event could be not fired, but a blur event is fired so we can use it in
     // order to interrupt the dragging session.
-    window.addEventListener("blur", pointerUpCallback, { signal });
+    this._ownerWindow.addEventListener("blur", pointerUpCallback, { signal });
   }
 
   _onStartDragging() {}
@@ -2226,7 +2242,7 @@ class AnnotationEditor {
   }
 
   focus() {
-    if (this.div && !this.div.contains(document.activeElement)) {
+    if (this.div && !this.div.contains(this._ownerDocument.activeElement)) {
       setTimeout(() => this.div?.focus({ preventScroll: true }), 0);
     }
   }
@@ -2241,7 +2257,7 @@ class AnnotationEditor {
     this.isSelected = false;
     this.#resizersDiv?.classList.add("hidden");
     this.div?.classList.remove("selectedEditor");
-    if (this.div?.contains(document.activeElement)) {
+    if (this.div?.contains(this._ownerDocument.activeElement)) {
       // Don't use this.div.blur() because we don't know where the focus will
       // go.
       this._uiManager.currentLayer.div.focus({
@@ -2460,12 +2476,12 @@ class AnnotationEditor {
     }
     let content = annotation.container.querySelector(".annotationContent");
     if (!content) {
-      content = document.createElement("div");
+      content = this._ownerDocument.createElement("div");
       content.classList.add("annotationContent", this.editorType);
       annotation.container.prepend(content);
     } else if (content.nodeName === "CANVAS") {
       const canvas = content;
-      content = document.createElement("div");
+      content = this._ownerDocument.createElement("div");
       content.classList.add("annotationContent", this.editorType);
       canvas.before(content);
     }

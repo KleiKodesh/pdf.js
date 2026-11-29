@@ -69,9 +69,9 @@ class TextLayerBuilder {
 
   #textLayer = null;
 
-  static #textLayers = new Map();
-
-  static #selectionChangeAC = null;
+  // The text layers and selection listeners of each document the pages are
+  // drawn in (the viewer may live in a window other than the script's own).
+  static #states = new WeakMap();
 
   /**
    * @param {TextLayerBuilderOptions} options
@@ -208,7 +208,7 @@ class TextLayerBuilder {
       "copy",
       event => {
         if (!this.#enablePermissions) {
-          const selection = document.getSelection();
+          const selection = this.#ownerDocument.getSelection();
           event.clipboardData.setData(
             "text/plain",
             removeNullCharacters(normalizeUnicode(selection.toString()))
@@ -219,36 +219,48 @@ class TextLayerBuilder {
       opts
     );
 
-    TextLayerBuilder.#textLayers.set(div, end);
-    TextLayerBuilder.#enableGlobalSelectionListener();
+    TextLayerBuilder.#enableGlobalSelectionListener(this.#ownerDocument).set(
+      div,
+      end
+    );
 
     if (!this.#removeOwnSelectionListener) {
       const onAbort = () => {
         this.#removeOwnSelectionListener = null;
         abortSignal?.removeEventListener("abort", onAbort);
-        TextLayerBuilder.#removeGlobalSelectionListener(div);
+        TextLayerBuilder.#removeGlobalSelectionListener(
+          this.#ownerDocument,
+          div
+        );
       };
       abortSignal?.addEventListener("abort", onAbort);
       this.#removeOwnSelectionListener = onAbort;
     }
   }
 
-  static #removeGlobalSelectionListener(textLayerDiv) {
-    this.#textLayers.delete(textLayerDiv);
+  static #removeGlobalSelectionListener(ownerDocument, textLayerDiv) {
+    const state = this.#states.get(ownerDocument);
+    if (!state) {
+      return;
+    }
+    state.textLayers.delete(textLayerDiv);
 
-    if (this.#textLayers.size === 0) {
-      this.#selectionChangeAC?.abort();
-      this.#selectionChangeAC = null;
+    if (state.textLayers.size === 0) {
+      state.ac.abort();
+      this.#states.delete(ownerDocument);
     }
   }
 
-  static #enableGlobalSelectionListener() {
-    if (this.#selectionChangeAC) {
+  static #enableGlobalSelectionListener(doc) {
+    let state = this.#states.get(doc);
+    if (state) {
       // document-level event listeners already installed
-      return;
+      return state.textLayers;
     }
-    this.#selectionChangeAC = new AbortController();
-    const { signal } = this.#selectionChangeAC;
+    state = { textLayers: new Map(), ac: new AbortController() };
+    this.#states.set(doc, state);
+    const { textLayers, ac } = state;
+    const { signal } = ac;
 
     const reset = (end, textLayer) => {
       if (typeof PDFJSDev === "undefined" || !PDFJSDev.test("MOZCENTRAL")) {
@@ -260,34 +272,34 @@ class TextLayerBuilder {
     };
 
     let isPointerDown = false;
-    document.addEventListener(
+    doc.addEventListener(
       "pointerdown",
       () => {
         isPointerDown = true;
       },
       { signal }
     );
-    document.addEventListener(
+    doc.addEventListener(
       "pointerup",
       () => {
         isPointerDown = false;
-        this.#textLayers.forEach(reset);
+        textLayers.forEach(reset);
       },
       { signal }
     );
-    window.addEventListener(
+    doc.defaultView.addEventListener(
       "blur",
       () => {
         isPointerDown = false;
-        this.#textLayers.forEach(reset);
+        textLayers.forEach(reset);
       },
       { signal }
     );
-    document.addEventListener(
+    doc.addEventListener(
       "keyup",
       () => {
         if (!isPointerDown) {
-          this.#textLayers.forEach(reset);
+          textLayers.forEach(reset);
         }
       },
       { signal }
@@ -298,12 +310,12 @@ class TextLayerBuilder {
       var isFirefoxOrModernChromium, prevRange;
     }
 
-    document.addEventListener(
+    doc.addEventListener(
       "selectionchange",
       () => {
-        const selection = document.getSelection();
+        const selection = doc.getSelection();
         if (selection.rangeCount === 0) {
-          this.#textLayers.forEach(reset);
+          textLayers.forEach(reset);
           return;
         }
 
@@ -321,7 +333,7 @@ class TextLayerBuilder {
             // change them without dispatching pointerdown.
             continue;
           }
-          for (const textLayerDiv of this.#textLayers.keys()) {
+          for (const textLayerDiv of textLayers.keys()) {
             if (
               !activeTextLayers.has(textLayerDiv) &&
               range.intersectsNode(textLayerDiv)
@@ -331,7 +343,7 @@ class TextLayerBuilder {
           }
         }
 
-        for (const [textLayerDiv, endDiv] of this.#textLayers) {
+        for (const [textLayerDiv, endDiv] of textLayers) {
           if (activeTextLayers.has(textLayerDiv)) {
             textLayerDiv.classList.add("selecting");
           } else {
@@ -345,9 +357,9 @@ class TextLayerBuilder {
         if (isFirefoxOrModernChromium === undefined) {
           if (typeof PDFJSDev === "undefined" || !PDFJSDev.test("CHROME")) {
             isFirefoxOrModernChromium =
-              getComputedStyle(
-                this.#textLayers.values().next().value
-              ).getPropertyValue("-moz-user-select") === "none";
+              doc.defaultView
+                .getComputedStyle(textLayers.values().next().value)
+                .getPropertyValue("-moz-user-select") === "none";
           }
           if (
             (typeof PDFJSDev !== "undefined" && PDFJSDev.test("CHROME")) ||
@@ -397,7 +409,7 @@ class TextLayerBuilder {
         }
 
         const parentTextLayer = anchor.parentElement?.closest(".textLayer");
-        const endDiv = this.#textLayers.get(parentTextLayer);
+        const endDiv = textLayers.get(parentTextLayer);
         if (endDiv) {
           endDiv.style.width = parentTextLayer.style.width;
           endDiv.style.height = parentTextLayer.style.height;
@@ -412,6 +424,7 @@ class TextLayerBuilder {
       },
       { signal }
     );
+    return textLayers;
   }
 }
 

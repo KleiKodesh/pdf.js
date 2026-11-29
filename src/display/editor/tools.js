@@ -856,8 +856,8 @@ class AnnotationEditorUIManager {
      * For example, sliders can be controlled with the arrow keys.
      */
     const arrowChecker = self =>
-      self.#container.contains(document.activeElement) &&
-      document.activeElement.tagName !== "BUTTON" &&
+      self.#container.contains(self.#doc.activeElement) &&
+      self.#doc.activeElement.tagName !== "BUTTON" &&
       self.hasSomethingToControl();
 
     const textInputChecker = (_self, { target: el }) => {
@@ -933,7 +933,7 @@ class AnnotationEditorUIManager {
             // focus.
             checker: (self, { target: el }) =>
               !(el instanceof HTMLButtonElement) &&
-              self.#container.contains(document.activeElement),
+              self.#container.contains(self.#doc.activeElement),
           },
         ],
         [["Escape"], proto.unselectAll],
@@ -981,6 +981,15 @@ class AnnotationEditorUIManager {
     );
   }
 
+  // The viewer may be drawn in a window other than the script's own.
+  get #doc() {
+    return this.#container.ownerDocument;
+  }
+
+  get #win() {
+    return this.#doc.defaultView;
+  }
+
   constructor(
     container,
     viewer,
@@ -1026,24 +1035,28 @@ class AnnotationEditorUIManager {
       evt => this.updateParams(evt.type, evt.value),
       evtOpts
     );
-    window.addEventListener(
+    this.#win.addEventListener(
       "pointerdown",
       () => {
         this.#isPointerDown = true;
       },
       { capture: true, signal }
     );
-    window.addEventListener(
+    this.#win.addEventListener(
       "pointerup",
       () => {
         this.#isPointerDown = false;
       },
       { capture: true, signal }
     );
-    window.addEventListener("beforeunload", this.endCurrentEditing.bind(this), {
-      capture: true,
-      signal,
-    });
+    this.#win.addEventListener(
+      "beforeunload",
+      this.endCurrentEditing.bind(this),
+      {
+        capture: true,
+        signal,
+      }
+    );
     this.#addSelectionListener();
     this.#addDragAndDropListeners();
     this.#addKeyboardManager();
@@ -1145,7 +1158,7 @@ class AnnotationEditorUIManager {
     return shadow(
       this,
       "direction",
-      getComputedStyle(this.#container).direction
+      this.#win.getComputedStyle(this.#container).direction
     );
   }
 
@@ -1422,7 +1435,7 @@ class AnnotationEditorUIManager {
   }
 
   highlightSelection(methodOfCreation = "", comment = false) {
-    const selection = document.getSelection();
+    const selection = this.#doc.getSelection();
     if (!selection || selection.isCollapsed) {
       return;
     }
@@ -1472,7 +1485,7 @@ class AnnotationEditorUIManager {
   }
 
   #displayFloatingToolbar() {
-    const selection = document.getSelection();
+    const selection = this.#doc.getSelection();
     if (!selection || selection.isCollapsed) {
       return;
     }
@@ -1534,7 +1547,7 @@ class AnnotationEditorUIManager {
   }
 
   #selectionChange() {
-    const selection = document.getSelection();
+    const selection = this.#doc.getSelection();
     if (!selection || selection.isCollapsed) {
       if (this.#selectedTextNode) {
         this.#floatingToolbar?.hide();
@@ -1603,8 +1616,8 @@ class AnnotationEditorUIManager {
             this.#onSelectEnd("main_toolbar");
           }
         };
-        window.addEventListener("pointerup", pointerup, { signal });
-        window.addEventListener("blur", pointerup, { signal });
+        this.#win.addEventListener("pointerup", pointerup, { signal });
+        this.#win.addEventListener("blur", pointerup, { signal });
       } else {
         // Here neither the shift key nor the pointer is down and we've
         // something in the selection: we can be in the case where the user is
@@ -1624,7 +1637,7 @@ class AnnotationEditorUIManager {
   }
 
   #addSelectionListener() {
-    document.addEventListener(
+    this.#doc.addEventListener(
       "selectionchange",
       this.#selectionChange.bind(this),
       { signal: this._signal }
@@ -1638,8 +1651,8 @@ class AnnotationEditorUIManager {
     this.#focusManagerAC = new AbortController();
     const signal = this.combinedSignal(this.#focusManagerAC);
 
-    window.addEventListener("focus", this.focus.bind(this), { signal });
-    window.addEventListener("blur", this.blur.bind(this), { signal });
+    this.#win.addEventListener("focus", this.focus.bind(this), { signal });
+    this.#win.addEventListener("blur", this.blur.bind(this), { signal });
   }
 
   #removeFocusManager() {
@@ -1660,7 +1673,7 @@ class AnnotationEditorUIManager {
     // keep the last active element in order to be able to focus it again when
     // the window gets the focus back but we don't want to trigger any focus
     // callbacks else only one editor will be selected.
-    const { activeElement } = document;
+    const { activeElement } = this.#doc;
     for (const editor of this.#selectedEditors) {
       if (editor.div.contains(activeElement)) {
         this.#lastActiveElement = [editor, activeElement];
@@ -1695,8 +1708,8 @@ class AnnotationEditorUIManager {
 
     // The keyboard events are caught at the container level in order to be able
     // to execute some callbacks even if the current page doesn't have focus.
-    window.addEventListener("keydown", this.keydown.bind(this), { signal });
-    window.addEventListener("keyup", this.keyup.bind(this), { signal });
+    this.#win.addEventListener("keydown", this.keydown.bind(this), { signal });
+    this.#win.addEventListener("keyup", this.keyup.bind(this), { signal });
   }
 
   #removeKeyboardManager() {
@@ -1711,9 +1724,9 @@ class AnnotationEditorUIManager {
     this.#copyPasteAC = new AbortController();
     const signal = this.combinedSignal(this.#copyPasteAC);
 
-    document.addEventListener("copy", this.copy.bind(this), { signal });
-    document.addEventListener("cut", this.cut.bind(this), { signal });
-    document.addEventListener("paste", this.paste.bind(this), { signal });
+    this.#doc.addEventListener("copy", this.copy.bind(this), { signal });
+    this.#doc.addEventListener("cut", this.cut.bind(this), { signal });
+    this.#doc.addEventListener("paste", this.paste.bind(this), { signal });
   }
 
   #removeCopyPasteListeners() {
@@ -1723,8 +1736,10 @@ class AnnotationEditorUIManager {
 
   #addDragAndDropListeners() {
     const signal = this._signal;
-    document.addEventListener("dragover", this.dragOver.bind(this), { signal });
-    document.addEventListener("drop", this.drop.bind(this), { signal });
+    this.#doc.addEventListener("dragover", this.dragOver.bind(this), {
+      signal,
+    });
+    this.#doc.addEventListener("drop", this.drop.bind(this), { signal });
   }
 
   addEditListeners() {
@@ -2409,7 +2424,7 @@ class AnnotationEditorUIManager {
    * @param {AnnotationEditor} editor
    */
   removeEditor(editor) {
-    if (editor.div.contains(document.activeElement)) {
+    if (editor.div.contains(this.#doc.activeElement)) {
       if (this.#focusMainContainerTimeoutId) {
         clearTimeout(this.#focusMainContainerTimeoutId);
       }
@@ -2963,7 +2978,7 @@ class AnnotationEditorUIManager {
     if (!textLayer) {
       return null;
     }
-    const selection = document.getSelection();
+    const selection = this.#doc.getSelection();
     for (let i = 0, ii = selection.rangeCount; i < ii; i++) {
       if (
         !textLayer.contains(selection.getRangeAt(i).commonAncestorContainer)

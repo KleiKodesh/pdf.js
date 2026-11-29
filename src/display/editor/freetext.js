@@ -569,7 +569,7 @@ class FreeTextEditor extends AnnotationEditor {
     }
 
     super.render();
-    this.editorDiv = document.createElement("div");
+    this.editorDiv = this._ownerDocument.createElement("div");
     this.editorDiv.className = "internal";
 
     this.editorDiv.setAttribute("id", this.#editorDivId);
@@ -585,7 +585,7 @@ class FreeTextEditor extends AnnotationEditor {
 
     this.div.append(this.editorDiv);
 
-    this.overlayDiv = document.createElement("div");
+    this.overlayDiv = this._ownerDocument.createElement("div");
     this.overlayDiv.classList.add("overlay", "enabled");
     this.div.append(this.overlayDiv);
 
@@ -660,7 +660,8 @@ class FreeTextEditor extends AnnotationEditor {
   }
 
   editorDivPaste(event) {
-    const clipboardData = event.clipboardData || window.clipboardData;
+    const clipboardData =
+      event.clipboardData || this._ownerWindow.clipboardData;
     const { types } = clipboardData;
     if (types.length === 1 && types[0] === "text/plain") {
       return;
@@ -673,7 +674,7 @@ class FreeTextEditor extends AnnotationEditor {
     if (!paste) {
       return;
     }
-    const selection = window.getSelection();
+    const selection = this._ownerWindow.getSelection();
     if (!selection.rangeCount) {
       return;
     }
@@ -681,7 +682,7 @@ class FreeTextEditor extends AnnotationEditor {
     selection.deleteFromDocument();
     const range = selection.getRangeAt(0);
     if (!paste.includes("\n")) {
-      range.insertNode(document.createTextNode(paste));
+      range.insertNode(this._ownerDocument.createTextNode(paste));
       this.editorDiv.normalize();
       selection.collapseToStart();
       return;
@@ -749,9 +750,11 @@ class FreeTextEditor extends AnnotationEditor {
       return;
     }
     for (const line of this.#content.split("\n")) {
-      const div = document.createElement("div");
+      const div = this._ownerDocument.createElement("div");
       div.append(
-        line ? document.createTextNode(line) : document.createElement("br")
+        line
+          ? this._ownerDocument.createTextNode(line)
+          : this._ownerDocument.createElement("br")
       );
       this.editorDiv.append(div);
     }
@@ -846,7 +849,9 @@ class FreeTextEditor extends AnnotationEditor {
     }
 
     const color = AnnotationEditor._colorManager.convert(
-      this.isAttachedToDOM ? getComputedStyle(this.editorDiv).color : this.color
+      this.isAttachedToDOM
+        ? this._ownerWindow.getComputedStyle(this.editorDiv).color
+        : this.color
     );
     const serialized = Object.assign(super.serialize(isForCopying), {
       color,
@@ -896,9 +901,11 @@ class FreeTextEditor extends AnnotationEditor {
 
     content.replaceChildren();
     for (const line of this.#content.split("\n")) {
-      const div = document.createElement("div");
+      const div = this._ownerDocument.createElement("div");
       div.append(
-        line ? document.createTextNode(line) : document.createElement("br")
+        line
+          ? this._ownerDocument.createTextNode(line)
+          : this._ownerDocument.createElement("br")
       );
       content.append(div);
     }

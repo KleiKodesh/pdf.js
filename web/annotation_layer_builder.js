@@ -97,7 +97,9 @@ class AnnotationLayerBuilder {
     accessibilityManager = null,
     annotationEditorUIManager = null,
     onAppend = null,
+    ownerDocument = document,
   }) {
+    this._ownerDocument = ownerDocument;
     this.pdfPage = pdfPage;
     this.linkService = linkService;
     this.downloadManager = downloadManager;
@@ -159,7 +161,7 @@ class AnnotationLayerBuilder {
 
     // Create an annotation layer div and render the annotations
     // if there is at least one annotation.
-    const div = (this.div = document.createElement("div"));
+    const div = (this.div = this._ownerDocument.createElement("div"));
     div.className = "annotationLayer";
     this.#onAppend?.(div);
 

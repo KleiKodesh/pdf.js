@@ -834,7 +834,8 @@ class DrawingEditor extends AnnotationEditor {
       div.classList.add("draw");
     }
 
-    const drawDiv = (this.#internalDiv = document.createElement("div"));
+    const drawDiv = (this.#internalDiv =
+      this._ownerDocument.createElement("div"));
     div.append(drawDiv);
     drawDiv.setAttribute("aria-hidden", "true");
     drawDiv.className = "internal";
@@ -943,12 +944,13 @@ class DrawingEditor extends AnnotationEditor {
       height: parentHeight,
     } = target.getBoundingClientRect();
 
+    const win = parent.div.ownerDocument.defaultView ?? window;
     const ac = (DrawingEditor.#currentDrawingAC = new AbortController());
     const signal = parent.combinedSignal(ac);
 
     CurrentPointers.setPointer(pointerType, pointerId);
 
-    window.addEventListener(
+    win.addEventListener(
       "pointerup",
       e => {
         if (CurrentPointers.isSamePointerIdOrRemove(e.pointerId)) {
@@ -957,7 +959,7 @@ class DrawingEditor extends AnnotationEditor {
       },
       { signal }
     );
-    window.addEventListener(
+    win.addEventListener(
       "pointercancel",
       e => {
         if (CurrentPointers.isSamePointerIdOrRemove(e.pointerId)) {
@@ -966,7 +968,7 @@ class DrawingEditor extends AnnotationEditor {
       },
       { signal }
     );
-    window.addEventListener(
+    win.addEventListener(
       "pointerdown",
       e => {
         if (!CurrentPointers.isSamePointerType(e.pointerType)) {
@@ -995,7 +997,7 @@ class DrawingEditor extends AnnotationEditor {
         signal,
       }
     );
-    window.addEventListener("contextmenu", noContextMenu, { signal });
+    win.addEventListener("contextmenu", noContextMenu, { signal });
     target.addEventListener("pointermove", this._drawMove.bind(this), {
       signal,
     });

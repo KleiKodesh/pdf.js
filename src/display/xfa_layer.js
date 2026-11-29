@@ -295,20 +295,18 @@ class XfaLayer {
     }
   }
 
-  static #createElement(name, xmlns, intent) {
+  static #createElement(name, xmlns, intent, doc = document) {
     if (intent === "richText") {
       return !xmlns && this._allowedRichTextElements.has(name)
-        ? document.createElement(name)
+        ? doc.createElement(name)
         : null;
     }
     if (xmlns) {
       return xmlns === SVG_NS && this._allowedSvgElements.has(name)
-        ? document.createElementNS(SVG_NS, name)
+        ? doc.createElementNS(SVG_NS, name)
         : null;
     }
-    return this._allowedHtmlElements.has(name)
-      ? document.createElement(name)
-      : null;
+    return this._allowedHtmlElements.has(name) ? doc.createElement(name) : null;
   }
 
   /**
@@ -320,9 +318,11 @@ class XfaLayer {
     const linkService = parameters.linkService;
     const root = parameters.xfaHtml;
     const intent = parameters.intent || "display";
+    // The layer may be drawn in a window other than the script's own.
+    const doc = parameters.div?.ownerDocument ?? document;
     const rootHtml =
-      this.#createElement(root.name, root.attributes?.xmlns, intent) ??
-      document.createElement("div");
+      this.#createElement(root.name, root.attributes?.xmlns, intent, doc) ??
+      doc.createElement("div");
     if (root.attributes) {
       this.setAttributes({
         html: rootHtml,
@@ -353,7 +353,7 @@ class XfaLayer {
     // a root element, so we handle this case here (see issue 17215).
     if (root.children.length === 0) {
       if (root.value) {
-        const node = document.createTextNode(root.value);
+        const node = doc.createTextNode(root.value);
         rootHtml.append(node);
         if (isNotForRichText && XfaText.shouldBuildText(root.name)) {
           textDivs.push(node);
@@ -378,7 +378,7 @@ class XfaLayer {
 
       const { name } = child;
       if (name === "#text") {
-        const node = document.createTextNode(child.value);
+        const node = doc.createTextNode(child.value);
         textDivs.push(node);
         html.append(node);
         continue;
@@ -387,7 +387,8 @@ class XfaLayer {
       const childHtml = this.#createElement(
         name,
         child.attributes?.xmlns,
-        intent
+        intent,
+        doc
       );
       if (!childHtml) {
         continue;
@@ -407,7 +408,7 @@ class XfaLayer {
       if (child.children?.length > 0) {
         stack.push([child, -1, childHtml]);
       } else if (child.value) {
-        const node = document.createTextNode(child.value);
+        const node = doc.createTextNode(child.value);
         if (isNotForRichText && XfaText.shouldBuildText(name)) {
           textDivs.push(node);
         }

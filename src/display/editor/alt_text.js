@@ -63,11 +63,13 @@ class AltText {
   }
 
   async render() {
-    const altText = (this.#altTextButton = document.createElement("button"));
+    const altText = (this.#altTextButton =
+      this.#editor._ownerDocument.createElement("button"));
     altText.className = "altText";
     altText.tabIndex = "0";
 
-    const label = (this.#altTextButtonLabel = document.createElement("span"));
+    const label = (this.#altTextButtonLabel =
+      this.#editor._ownerDocument.createElement("span"));
     altText.append(label);
 
     if (this.#useNewAltTextFlow) {
@@ -166,7 +168,8 @@ class AltText {
       return;
     }
     if (!this.#badge) {
-      const badge = (this.#badge = document.createElement("div"));
+      const badge = (this.#badge =
+        this.#editor._ownerDocument.createElement("div"));
       badge.className = "noAltTextBadge";
       this.#editor.div.append(badge);
     }
@@ -274,7 +277,8 @@ class AltText {
 
     let tooltip = this.#altTextTooltip;
     if (!tooltip) {
-      this.#altTextTooltip = tooltip = document.createElement("span");
+      this.#altTextTooltip = tooltip =
+        this.#editor._ownerDocument.createElement("span");
       tooltip.className = "tooltip";
       tooltip.setAttribute("role", "tooltip");
       tooltip.id = `alt-text-tooltip-${this.#editor.id}`;

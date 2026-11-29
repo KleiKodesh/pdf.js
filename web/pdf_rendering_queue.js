@@ -40,6 +40,12 @@ class PDFRenderingQueue {
 
   onIdle = null;
 
+  /**
+   * @type {number} How long (ms) nothing must be left to draw before
+   *   `onIdle` is called.
+   */
+  idleCleanupDelay = CLEANUP_TIMEOUT;
+
   printing = false;
 
   /**
@@ -91,7 +97,10 @@ class PDFRenderingQueue {
     }
 
     if (this.onIdle) {
-      this.#idleTimeout = setTimeout(this.onIdle.bind(this), CLEANUP_TIMEOUT);
+      this.#idleTimeout = setTimeout(
+        this.onIdle.bind(this),
+        this.idleCleanupDelay
+      );
     }
   }
 

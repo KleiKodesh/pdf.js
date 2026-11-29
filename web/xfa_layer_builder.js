@@ -49,7 +49,9 @@ class XfaLayerBuilder {
     annotationStorage = null,
     linkService,
     xfaHtml = null,
+    ownerDocument = document,
   }) {
+    this._ownerDocument = ownerDocument;
     this.pdfPage = pdfPage;
     this.annotationStorage = annotationStorage;
     this.linkService = linkService;
@@ -78,7 +80,7 @@ class XfaLayerBuilder {
     const hasDiv = !!this.div;
     const params = {
       viewport: viewport.clone({ dontFlip: true }),
-      div: (this.div ??= document.createElement("div")),
+      div: (this.div ??= this._ownerDocument.createElement("div")),
       xfaHtml,
       annotationStorage: this.annotationStorage,
       linkService: this.linkService,

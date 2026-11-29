@@ -232,9 +232,13 @@ class ColorPicker {
     if (!this.#openDropdownAC) {
       this.#openDropdownAC = new AbortController();
 
-      window.addEventListener("pointerdown", this.#pointerDown.bind(this), {
-        signal: this.#uiManager.combinedSignal(this.#openDropdownAC),
-      });
+      this.#button.ownerDocument.defaultView.addEventListener(
+        "pointerdown",
+        this.#pointerDown.bind(this),
+        {
+          signal: this.#uiManager.combinedSignal(this.#openDropdownAC),
+        }
+      );
     }
     this.#button.ariaExpanded = "true";
     if (this.#dropdown) {
@@ -343,7 +347,8 @@ class BasicColorPicker {
     } = this.#editor;
     const hasAlpha = (this.#hasAlpha =
       FeatureTest.isAlphaColorInputSupported && opacityType !== undefined);
-    const input = (this.#input = document.createElement("input"));
+    const input = (this.#input =
+      this.#editor._ownerDocument.createElement("input"));
     input.type = "color";
     if (hasAlpha) {
       input.setAttribute("alpha", "");

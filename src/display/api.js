@@ -3723,7 +3723,12 @@ class InternalRenderTask {
         this.objs,
         this.canvasFactory,
         this.filterFactory,
-        { optionalContentConfig, pixelRatio: OutputScale.pixelRatio },
+        {
+          optionalContentConfig,
+          pixelRatio: OutputScale.pixelRatioOf(
+            this._canvas?.ownerDocument?.defaultView
+          ),
+        },
         this.annotationCanvasMap,
         this.pageColors,
         dependencyTracker,

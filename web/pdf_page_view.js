@@ -830,7 +830,8 @@ class PDFPageView extends BasePDFPageView {
 
   #computeScale() {
     const { div, viewport } = this;
-    const outputScale = (this.outputScale = new OutputScale());
+    const ownerWindow = div.ownerDocument.defaultView ?? globalThis;
+    const outputScale = (this.outputScale = new OutputScale(ownerWindow));
 
     this.#needsRestrictedScaling = outputScale.limitCanvas(
       viewport.width,
@@ -856,7 +857,9 @@ class PDFPageView extends BasePDFPageView {
     // the canvas is restricted (drawn below the screen's resolution), also to
     // whole device pixels: the detail view's canvas is then placed and sized
     // 1:1 on the screen (see snapDetailSpan).
-    const [, screenRound] = approximateFraction(OutputScale.pixelRatio);
+    const [, screenRound] = approximateFraction(
+      OutputScale.pixelRatioOf(ownerWindow)
+    );
     const roundX = lcm(sfx[1], screenRound),
       roundY = lcm(sfy[1], screenRound);
     if (this.#roundX !== roundX) {
@@ -1079,6 +1082,7 @@ class PDFPageView extends BasePDFPageView {
       this.#annotationMode === AnnotationMode.DISABLE
     ) {
       this.annotationEditorLayer ||= new AnnotationEditorLayerBuilder({
+        ownerDocument: this.div.ownerDocument,
         uiManager: annotationEditorUIManager,
         pageIndex: this.id - 1,
         l10n,
@@ -1156,6 +1160,7 @@ class PDFPageView extends BasePDFPageView {
 
       this._annotationCanvasMap ||= new Map();
       this.annotationLayer = new AnnotationLayerBuilder({
+        ownerDocument: this.div.ownerDocument,
         pdfPage,
         annotationStorage,
         imageResourcesPath: this.imageResourcesPath,
@@ -1247,6 +1252,7 @@ class PDFPageView extends BasePDFPageView {
         const { annotationStorage, linkService } = this.#layerProperties;
 
         this.xfaLayer = new XfaLayerBuilder({
+          ownerDocument: this.div.ownerDocument,
           pdfPage,
           annotationStorage,
           linkService,

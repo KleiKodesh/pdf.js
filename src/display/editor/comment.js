@@ -42,14 +42,14 @@ class Comment {
 
   renderForToolbar() {
     const button = (this.#commentToolbarButton =
-      document.createElement("button"));
+      this.#editor._ownerDocument.createElement("button"));
     button.className = "comment";
     return this.#render(button, false);
   }
 
   renderForStandalone() {
     const button = (this.#commentStandaloneButton =
-      document.createElement("button"));
+      this.#editor._ownerDocument.createElement("button"));
     button.className = "annotationCommentButton";
 
     const position = this.#editor.commentButtonPosition;

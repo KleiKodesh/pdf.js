@@ -39,8 +39,10 @@ class AnnotationStorage {
   // This is used by the viewer to only bind on `beforeunload` if forms
   // are actually edited to prevent doing so unconditionally since that
   // can have undesirable effects.
+  /** @type {(() => void) | null} */
   onSetModified = null;
 
+  /** @type {(() => void) | null} */
   onResetModified = null;
 
   // While true, `resetModified()` keeps the modified state: a save that only

@@ -65,6 +65,7 @@ class AnnotationEditorLayerBuilder {
    */
   constructor(options) {
     this.pageIndex = options.pageIndex;
+    this._ownerDocument = options.ownerDocument || document;
     this.accessibilityManager = options.accessibilityManager;
     this.l10n = options.l10n;
     if (typeof PDFJSDev === "undefined" || PDFJSDev.test("GENERIC")) {
@@ -103,7 +104,7 @@ class AnnotationEditorLayerBuilder {
     }
 
     // Create an AnnotationEditor layer div
-    const div = (this.div = document.createElement("div"));
+    const div = (this.div = this._ownerDocument.createElement("div"));
     div.className = "annotationEditorLayer";
     div.hidden = true;
     div.dir = this.#uiManager.direction;

@@ -446,6 +446,12 @@ class AnnotationElement {
     }
   }
 
+  // The document the annotation is drawn in (the viewer may live in a window
+  // other than the script's own).
+  get _ownerDocument() {
+    return this.layer?.ownerDocument ?? document;
+  }
+
   /**
    * Create an empty container for the annotation's HTML element.
    * @private
@@ -459,7 +465,7 @@ class AnnotationElement {
       parent: { page, viewport },
     } = this;
 
-    const container = document.createElement("section");
+    const container = this._ownerDocument.createElement("section");
     container.setAttribute("data-annotation-id", data.id);
     if (
       !(this instanceof WidgetAnnotationElement) &&
@@ -940,7 +946,9 @@ class AnnotationElement {
         const exportValue =
           typeof exportValues === "string" ? exportValues : null;
 
-        const domElement = document.querySelector(`[data-element-id="${id}"]`);
+        const domElement = this._ownerDocument.querySelector(
+          `[data-element-id="${id}"]`
+        );
         if (domElement && !GetElementsByNameSet.has(domElement)) {
           warn(`_getElementsByName - element not allowed: ${id}`);
           continue;
@@ -951,7 +959,7 @@ class AnnotationElement {
     }
     // Fallback to a regular DOM lookup, to ensure that the standalone
     // viewer components won't break.
-    for (const domElement of document.getElementsByName(name)) {
+    for (const domElement of this._ownerDocument.getElementsByName(name)) {
       const { exportValue } = domElement;
       const id = domElement.getAttribute("data-element-id");
       if (id === skipId || !GetElementsByNameSet.has(domElement)) {
@@ -1105,7 +1113,7 @@ class LinkAnnotationElement extends AnnotationElement {
 
   render() {
     const { data, linkService } = this;
-    const link = document.createElement("a");
+    const link = this._ownerDocument.createElement("a");
     link.setAttribute("data-element-id", data.id);
     let isBound = false;
 
@@ -1407,7 +1415,9 @@ class LinkAnnotationElement extends AnnotationElement {
             continue;
         }
 
-        const domElement = document.querySelector(`[data-element-id="${id}"]`);
+        const domElement = this._ownerDocument.querySelector(
+          `[data-element-id="${id}"]`
+        );
         if (!domElement) {
           continue;
         } else if (!GetElementsByNameSet.has(domElement)) {
@@ -1442,7 +1452,7 @@ class TextAnnotationElement extends AnnotationElement {
   render() {
     this.container.classList.add("textAnnotation");
 
-    const image = document.createElement("img");
+    const image = this._ownerDocument.createElement("img");
     image.src =
       this.imageResourcesPath +
       "annotation-" +
@@ -1668,13 +1678,13 @@ class TextWidgetAnnotationElement extends WidgetAnnotationElement {
       };
 
       if (this.data.multiLine) {
-        element = document.createElement("textarea");
+        element = this._ownerDocument.createElement("textarea");
         element.textContent = fieldFormattedValues ?? textContent;
         if (this.data.doNotScroll) {
           element.style.overflowY = "hidden";
         }
       } else {
-        element = document.createElement("input");
+        element = this._ownerDocument.createElement("input");
         element.type = this.data.password ? "password" : "text";
         element.setAttribute("value", fieldFormattedValues ?? textContent);
         if (this.data.doNotScroll) {
@@ -1796,7 +1806,7 @@ class TextWidgetAnnotationElement extends WidgetAnnotationElement {
               if (
                 formattedValue !== null &&
                 formattedValue !== undefined &&
-                event.target !== document.activeElement
+                event.target !== this._ownerDocument.activeElement
               ) {
                 // Input hasn't the focus so display formatted string
                 event.target.value = formattedValue;
@@ -2059,7 +2069,7 @@ class TextWidgetAnnotationElement extends WidgetAnnotationElement {
         }
       }
     } else {
-      element = document.createElement("div");
+      element = this._ownerDocument.createElement("div");
       element.textContent = this.data.fieldValue;
       element.style.verticalAlign = "middle";
       element.style.display = "table-cell";
@@ -2104,7 +2114,7 @@ class CheckboxWidgetAnnotationElement extends WidgetAnnotationElement {
 
     this.container.classList.add("buttonWidgetAnnotation", "checkBox");
 
-    const element = document.createElement("input");
+    const element = this._ownerDocument.createElement("input");
     GetElementsByNameSet.add(element);
     element.setAttribute("data-element-id", id);
 
@@ -2206,7 +2216,7 @@ class RadioButtonWidgetAnnotationElement extends WidgetAnnotationElement {
       }
     }
 
-    const element = document.createElement("input");
+    const element = this._ownerDocument.createElement("input");
     GetElementsByNameSet.add(element);
     element.setAttribute("data-element-id", id);
 
@@ -2316,7 +2326,7 @@ class ChoiceWidgetAnnotationElement extends WidgetAnnotationElement {
       value: this.data.fieldValue,
     });
 
-    const selectElement = document.createElement("select");
+    const selectElement = this._ownerDocument.createElement("select");
     GetElementsByNameSet.add(selectElement);
     selectElement.setAttribute("data-element-id", id);
 
@@ -2352,7 +2362,7 @@ class ChoiceWidgetAnnotationElement extends WidgetAnnotationElement {
 
     // Insert the options into the choice field.
     for (const option of this.data.options) {
-      const optionElement = document.createElement("option");
+      const optionElement = this._ownerDocument.createElement("option");
       fixDisplayValue(optionElement, option.displayValue);
       optionElement.value = option.exportValue;
       if (storedData.value.includes(option.exportValue)) {
@@ -2364,7 +2374,7 @@ class ChoiceWidgetAnnotationElement extends WidgetAnnotationElement {
 
     let removeEmptyEntry = null;
     if (addAnEmptyEntry) {
-      const noneOptionElement = document.createElement("option");
+      const noneOptionElement = this._ownerDocument.createElement("option");
       noneOptionElement.value = " ";
       noneOptionElement.setAttribute("hidden", true);
       noneOptionElement.setAttribute("selected", true);
@@ -2450,7 +2460,7 @@ class ChoiceWidgetAnnotationElement extends WidgetAnnotationElement {
           insert(event) {
             const { index, displayValue, exportValue } = event.detail.insert;
             const selectChild = selectElement.children[index];
-            const optionElement = document.createElement("option");
+            const optionElement = this._ownerDocument.createElement("option");
             fixDisplayValue(optionElement, displayValue);
             optionElement.value = exportValue;
 
@@ -2472,7 +2482,7 @@ class ChoiceWidgetAnnotationElement extends WidgetAnnotationElement {
             }
             for (const item of items) {
               const { displayValue, exportValue } = item;
-              const optionElement = document.createElement("option");
+              const optionElement = this._ownerDocument.createElement("option");
               fixDisplayValue(optionElement, displayValue);
               optionElement.value = exportValue;
               selectElement.append(optionElement);
@@ -2802,7 +2812,8 @@ class PopupElement {
     };
 
     if (!hasOwnButton) {
-      const button = (this.#commentButton = document.createElement("button"));
+      const button = (this.#commentButton =
+        this._ownerDocument.createElement("button"));
       button.className = "annotationCommentButton";
       const parentContainer = this.#firstElement.container;
       button.style.zIndex = parseInt(parentContainer.style.zIndex, 10) + 1;
@@ -2975,7 +2986,7 @@ class PopupElement {
       return;
     }
 
-    const popup = (this.#popup = document.createElement("div"));
+    const popup = (this.#popup = this._ownerDocument.createElement("div"));
     popup.className = "popup";
 
     if (this.#color) {
@@ -2985,10 +2996,10 @@ class PopupElement {
       popup.style.backgroundColor = `color-mix(in srgb, ${baseColor} 30%, white)`;
     }
 
-    const header = document.createElement("span");
+    const header = this._ownerDocument.createElement("span");
     header.className = "header";
     if (this.#titleObj?.str) {
-      const title = document.createElement("span");
+      const title = this._ownerDocument.createElement("span");
       title.className = "title";
       header.append(title);
       ({ dir: title.dir, str: title.textContent } = this.#titleObj);
@@ -2996,7 +3007,7 @@ class PopupElement {
     popup.append(header);
 
     if (this.#dateObj) {
-      const modificationDate = document.createElement("time");
+      const modificationDate = this._ownerDocument.createElement("time");
       modificationDate.className = "popupDate";
       modificationDate.setAttribute(
         "data-l10n-id",
@@ -3291,11 +3302,12 @@ class FreeTextAnnotationElement extends AnnotationElement {
     this.container.classList.add("freeTextAnnotation");
 
     if (this.textContent) {
-      const content = (this.contentElement = document.createElement("div"));
+      const content = (this.contentElement =
+        this._ownerDocument.createElement("div"));
       content.classList.add("annotationTextContent");
       content.setAttribute("role", "comment");
       for (const line of this.textContent) {
-        const lineSpan = document.createElement("span");
+        const lineSpan = this._ownerDocument.createElement("span");
         lineSpan.textContent = line;
         content.append(lineSpan);
       }
@@ -3719,7 +3731,7 @@ class HighlightAnnotationElement extends AnnotationElement {
     this._editOnDoubleClick();
 
     if (overlaidText) {
-      const mark = document.createElement("mark");
+      const mark = this._ownerDocument.createElement("mark");
       mark.classList.add("overlaidText");
       mark.textContent = overlaidText;
       this.container.append(mark);
@@ -3750,7 +3762,7 @@ class UnderlineAnnotationElement extends AnnotationElement {
     this.container.classList.add("underlineAnnotation");
 
     if (overlaidText) {
-      const underline = document.createElement("u");
+      const underline = this._ownerDocument.createElement("u");
       underline.classList.add("overlaidText");
       underline.textContent = overlaidText;
       this.container.append(underline);
@@ -3781,7 +3793,7 @@ class SquigglyAnnotationElement extends AnnotationElement {
     this.container.classList.add("squigglyAnnotation");
 
     if (overlaidText) {
-      const underline = document.createElement("u");
+      const underline = this._ownerDocument.createElement("u");
       underline.classList.add("overlaidText");
       underline.textContent = overlaidText;
       this.container.append(underline);
@@ -3812,7 +3824,7 @@ class StrikeOutAnnotationElement extends AnnotationElement {
     this.container.classList.add("strikeoutAnnotation");
 
     if (overlaidText) {
-      const strikeout = document.createElement("s");
+      const strikeout = this._ownerDocument.createElement("s");
       strikeout.classList.add("overlaidText");
       strikeout.textContent = overlaidText;
       this.container.append(strikeout);
@@ -3866,14 +3878,14 @@ class FileAttachmentAnnotationElement extends AnnotationElement {
     const { container, data } = this;
     let trigger;
     if (data.hasAppearance || data.fillAlpha === 0) {
-      trigger = document.createElement("div");
+      trigger = this._ownerDocument.createElement("div");
     } else {
       // Unfortunately it seems that it's not clearly specified exactly what
       // names are actually valid, since Table 184 contains:
       //   Conforming readers shall provide predefined icon appearances for at
       //   least the following standard names: GraphPushPin, PaperclipTag.
       //   Additional names may be supported as well. Default value: PushPin.
-      trigger = document.createElement("img");
+      trigger = this._ownerDocument.createElement("img");
       trigger.src = `${this.imageResourcesPath}annotation-${
         /paperclip/i.test(data.name) ? "paperclip" : "pushpin"
       }.svg`;
@@ -3954,7 +3966,7 @@ class MediaAnnotationElement extends AnnotationElement {
 
     // The annotation's appearance (a poster image) is painted on the canvas;
     // overlay a play button that loads the embedded media on demand.
-    const button = document.createElement("button");
+    const button = this._ownerDocument.createElement("button");
     button.className = "mediaPlayButton";
     button.type = "button";
     button.title = button.ariaLabel = filename;
@@ -3992,7 +4004,9 @@ class MediaAnnotationElement extends AnnotationElement {
     const url = URL.createObjectURL(blob);
     this.#contentUrl = url;
     const isAudio = blob.type.startsWith("audio/");
-    const media = document.createElement(isAudio ? "audio" : "video");
+    const media = this._ownerDocument.createElement(
+      isAudio ? "audio" : "video"
+    );
     this.#media = media;
     media.className = "mediaContent";
     this._setBackgroundColor(media);
@@ -4341,7 +4355,7 @@ class AnnotationLayer {
       }
     );
 
-    const fragment = document.createDocumentFragment();
+    const fragment = this.div.ownerDocument.createDocumentFragment();
     for (const element of this.#elements) {
       fragment.append(element.container);
       if (this._commentManager) {

@@ -47,7 +47,8 @@ class EditorToolbar {
   }
 
   render() {
-    const editToolbar = (this.#toolbar = document.createElement("div"));
+    const editToolbar = (this.#toolbar =
+      this.#editor._ownerDocument.createElement("div"));
     editToolbar.classList.add("editToolbar", "hidden");
     editToolbar.setAttribute("role", "toolbar");
 
@@ -59,7 +60,8 @@ class EditorToolbar {
       });
     }
 
-    const buttons = (this.#buttons = document.createElement("div"));
+    const buttons = (this.#buttons =
+      this.#editor._ownerDocument.createElement("div"));
     buttons.className = "buttons";
     editToolbar.append(buttons);
 
@@ -131,7 +133,7 @@ class EditorToolbar {
   addDeleteButton() {
     const { editorType, _uiManager } = this.#editor;
 
-    const button = document.createElement("button");
+    const button = this.#editor._ownerDocument.createElement("button");
     button.classList.add("basic", "deleteButton");
     button.tabIndex = 0;
     button.setAttribute("data-l10n-id", EditorToolbar.#l10nRemove[editorType]);
@@ -148,7 +150,7 @@ class EditorToolbar {
   }
 
   get #divider() {
-    const divider = document.createElement("div");
+    const divider = this.#editor._ownerDocument.createElement("div");
     divider.className = "divider";
     return divider;
   }

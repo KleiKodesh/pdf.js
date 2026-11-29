@@ -382,7 +382,7 @@ class HighlightEditor extends DrawingEditor {
     if (!this.#anchorNode) {
       return;
     }
-    const selection = window.getSelection();
+    const selection = this._ownerWindow.getSelection();
     if (start) {
       selection.setPosition(this.#anchorNode, this.#anchorOffset);
     } else {
@@ -433,8 +433,9 @@ class HighlightEditor extends DrawingEditor {
     signal.addEventListener("abort", () => target.classList.remove("free"), {
       once: true,
     });
-    window.addEventListener("blur", () => this._endDraw(null), { signal });
-    window.addEventListener(
+    const win = target.ownerDocument.defaultView ?? window;
+    win.addEventListener("blur", () => this._endDraw(null), { signal });
+    win.addEventListener(
       "pointerdown",
       stopEvent /* Prevent pointerdown from reaching page content. */,
       {

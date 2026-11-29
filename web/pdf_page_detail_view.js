@@ -149,10 +149,11 @@ class PDFPageDetailView extends BasePDFPageView {
     // We default to adding a whole height/length of detail area on each side,
     // but we can reduce it to make sure that we stay within the maxCanvasPixels
     // limit.
+    const ownerWindow = this.pageView.div.ownerDocument.defaultView;
     const visiblePixels =
-      visibleWidth * visibleHeight * OutputScale.pixelRatio ** 2;
+      visibleWidth * visibleHeight * OutputScale.pixelRatioOf(ownerWindow) ** 2;
     const maxDetailToVisibleLinearRatio = Math.sqrt(
-      OutputScale.capPixels(maxCanvasPixels, capCanvasAreaFactor) /
+      OutputScale.capPixels(maxCanvasPixels, capCanvasAreaFactor, ownerWindow) /
         visiblePixels
     );
     const maxOverflowScale = (maxDetailToVisibleLinearRatio - 1) / 2;
@@ -173,7 +174,7 @@ class PDFPageDetailView extends BasePDFPageView {
     // Snapped outwards to whole device pixels of the page (see snapDetailSpan):
     // the canvas is then shown 1:1, not resampled into a blur.
     const { style: pageStyle } = this.pageView.div;
-    const { pixelRatio } = OutputScale;
+    const pixelRatio = OutputScale.pixelRatioOf(ownerWindow);
     const x = snapDetailSpan(
       Math.max(0, visibleArea.minX - overflowWidth),
       Math.min(viewport.width, visibleArea.maxX + overflowWidth),
