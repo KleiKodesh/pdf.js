@@ -38,6 +38,7 @@ class PDFRenderingQueue {
 
   isThumbnailViewEnabled = false;
 
+  /** @type {(() => void) | null} */
   onIdle = null;
 
   /**

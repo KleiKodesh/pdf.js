@@ -50,6 +50,7 @@ class AnnotationStorage {
   // user's unsaved edits look saved.
   holdModified = false;
 
+  /** @type {((type: string | null) => void) | null} */
   onAnnotationEditor = null;
 
   constructor() {
