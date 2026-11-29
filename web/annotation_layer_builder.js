@@ -57,6 +57,8 @@ import { PresentationModeState } from "./ui_utils.js";
  * @property {AnnotationEditorUIManager} [annotationEditorUIManager]
  * @property {Function} [onAppend]
  * @property {CommentManager} [commentManager]
+ * @property {Document} [ownerDocument] - The document the layer is drawn in
+ *   (a popup window's); the default is the global document.
  */
 
 /**

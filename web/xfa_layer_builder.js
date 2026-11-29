@@ -28,6 +28,8 @@ import { XfaLayer } from "pdfjs-lib";
  * @property {AnnotationStorage} [annotationStorage]
  * @property {PDFLinkService} linkService
  * @property {object} [xfaHtml]
+ * @property {Document} [ownerDocument] - The document the layer is drawn in
+ *   (a popup window's); the default is the global document.
  */
 
 /**
