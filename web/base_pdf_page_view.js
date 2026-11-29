@@ -121,7 +121,7 @@ class BasePDFPageView extends RenderableView {
     // have a final flash we just display it once all the drawing is done.
     const updateOnFirstShow = !prevCanvas && !hasHCM && !hideUntilComplete;
 
-    let canvas = (this.canvas = document.createElement("canvas"));
+    let canvas = (this.canvas = this.div.ownerDocument.createElement("canvas"));
 
     this.#showCanvas = isLastShow => {
       if (updateOnFirstShow) {

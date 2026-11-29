@@ -236,7 +236,8 @@ class PDFPageView extends BasePDFPageView {
 
     this.detailView = null;
 
-    const div = document.createElement("div");
+    // The page is drawn in the window the viewer element belongs to.
+    const div = (container?.ownerDocument ?? document).createElement("div");
     div.className = "page";
     div.setAttribute("data-page-number", this.id);
     div.setAttribute("role", "region");
@@ -1004,7 +1005,8 @@ class PDFPageView extends BasePDFPageView {
   _ensureCanvasWrapper() {
     let canvasWrapper = this.#canvasWrapper;
     if (!canvasWrapper) {
-      canvasWrapper = this.#canvasWrapper = document.createElement("div");
+      canvasWrapper = this.#canvasWrapper =
+        this.div.ownerDocument.createElement("div");
       canvasWrapper.classList.add("canvasWrapper");
       this.#addLayer(canvasWrapper, "canvasWrapper");
     }
@@ -1117,6 +1119,7 @@ class PDFPageView extends BasePDFPageView {
       this._accessibilityManager ||= new TextAccessibilityManager();
 
       this.textLayer = new TextLayerBuilder({
+        ownerDocument: this.div.ownerDocument,
         pdfPage,
         highlighter: this._textHighlighter,
         accessibilityManager: this._accessibilityManager,

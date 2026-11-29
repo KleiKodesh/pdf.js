@@ -460,6 +460,23 @@ class PDFViewer {
     return this.#printingAllowed;
   }
 
+  /**
+   * The numbers of the pages that are currently (partly) visible.
+   * @type {Set<number>}
+   */
+  get visiblePageNumbers() {
+    return new Set(this._getVisiblePages().ids);
+  }
+
+  /**
+   * Free a page's drawing (canvas, layers) and its page data; it draws again
+   * when it is shown next.
+   * @param {number} pageNumber - The page number, starting at 1.
+   */
+  releasePage(pageNumber) {
+    this._pages?.[pageNumber - 1]?.destroy();
+  }
+
   get pagesCount() {
     return this._pages.length;
   }
@@ -797,8 +814,9 @@ class PDFViewer {
     //    element; fixes bug 1618621.
     //  - The viewer is visible, but none of the pages are (e.g. if the
     //    viewer is very small); fixes bug 1618955.
+    const { ownerDocument } = this.container;
     if (
-      document.visibilityState === "hidden" ||
+      ownerDocument.visibilityState === "hidden" ||
       !this.container.offsetParent ||
       this._getVisiblePages().views.length === 0
     ) {
@@ -809,10 +827,10 @@ class PDFViewer {
     // fixes (another part of) bug 1746213.
     const hiddenCapability = createPromiseCapability(),
       ac = new AbortController();
-    document.addEventListener(
+    ownerDocument.addEventListener(
       "visibilitychange",
       () => {
-        if (document.visibilityState === "hidden") {
+        if (ownerDocument.visibilityState === "hidden") {
           hiddenCapability.resolve();
         }
       },
@@ -960,6 +978,9 @@ class PDFViewer {
     if (!pdfDocument) {
       return;
     }
+    // The pages are drawn in the viewer's own document, which has its own set
+    // of fonts.
+    pdfDocument.useFontsIn?.(this.container.ownerDocument);
     const pagesCount = pdfDocument.numPages;
     const firstPagePromise = pdfDocument.getPage(1);
     // Rendering (potentially) depends on this, hence fetching it immediately.

@@ -43,6 +43,11 @@ class AnnotationStorage {
 
   onResetModified = null;
 
+  // While true, `resetModified()` keeps the modified state: a save that only
+  // builds a copy of the document (e.g. a periodic draft) must not make the
+  // user's unsaved edits look saved.
+  holdModified = false;
+
   onAnnotationEditor = null;
 
   constructor() {
@@ -154,7 +159,7 @@ class AnnotationStorage {
   }
 
   resetModified() {
-    if (this.#modified) {
+    if (this.#modified && !this.holdModified) {
       this.#modified = false;
       this.onResetModified?.();
     }

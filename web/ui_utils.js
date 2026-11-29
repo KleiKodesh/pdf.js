@@ -142,18 +142,21 @@ function watchScroll(viewAreaElement, callback, abortSignal = undefined) {
     lastY: viewAreaElement.scrollTop,
   };
 
+  // Frames come from the window the scroll container is drawn in, which may
+  // not be the one this script runs in.
+  const frameWindow = viewAreaElement.ownerDocument?.defaultView ?? window;
   let rAF = null;
   viewAreaElement.addEventListener(
     "scroll",
     () => {
       // Schedule an invocation of scroll for next animation frame, when needed.
-      rAF ??= window.requestAnimationFrame(onRAF);
+      rAF ??= frameWindow.requestAnimationFrame(onRAF);
     },
     { useCapture: true, signal: abortSignal }
   );
   abortSignal?.addEventListener(
     "abort",
-    () => window.cancelAnimationFrame(rAF),
+    () => frameWindow.cancelAnimationFrame(rAF),
     { once: true }
   );
   return state;

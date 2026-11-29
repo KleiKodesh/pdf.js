@@ -34,6 +34,8 @@ import { removeNullCharacters } from "./ui_utils.js";
  * @property {boolean} [enablePermissions]
  * @property {number} [newTextLayerMode] - 1 to use the text layer fonts, 2 to
  *   use them with their glyph boxes drawn in red.
+ * @property {Document} [ownerDocument] - The document the text layer is drawn
+ *   in; defaults to the global one.
  * @property {Function} [onAppend]
  * @property {AbortSignal} [abortSignal]
  */
@@ -59,6 +61,8 @@ class TextLayerBuilder {
 
   #onAppend = null;
 
+  #ownerDocument = null;
+
   #removeOwnSelectionListener = null;
 
   #renderingDone = false;
@@ -74,6 +78,7 @@ class TextLayerBuilder {
    */
   constructor({
     pdfPage,
+    ownerDocument = document,
     highlighter = null,
     accessibilityManager = null,
     enablePermissions = false,
@@ -95,7 +100,8 @@ class TextLayerBuilder {
     this.#onAppend = onAppend;
     this.#abortSignal = abortSignal;
 
-    this.div = document.createElement("div");
+    this.#ownerDocument = ownerDocument;
+    this.div = ownerDocument.createElement("div");
     this.div.tabIndex = 0;
     this.div.className = "textLayer";
     if (debugTextLayerFonts) {
@@ -134,7 +140,7 @@ class TextLayerBuilder {
     await this.#textLayer.render();
     this.#renderingDone = true;
 
-    const endOfContent = document.createElement("div");
+    const endOfContent = this.#ownerDocument.createElement("div");
     endOfContent.className = "endOfContent";
     this.div.append(endOfContent);
 

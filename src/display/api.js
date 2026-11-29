@@ -814,6 +814,16 @@ class PDFDocumentProxy {
   }
 
   /**
+   * Make the document's fonts available in another document too, when pages
+   * are drawn into a canvas of that document (e.g. a popup window): a canvas
+   * only sees the fonts of the document it belongs to.
+   * @param {Document} ownerDocument
+   */
+  useFontsIn(ownerDocument) {
+    this._transport.fontLoader.addDocument(ownerDocument);
+  }
+
+  /**
    * @type {AnnotationStorage} Storage for annotation data in forms.
    */
   get annotationStorage() {
@@ -3737,7 +3747,7 @@ class InternalRenderTask {
     this.#rendererTask?.cancel();
     this.gfx?.endDrawing();
     if (this.#rAF) {
-      window.cancelAnimationFrame(this.#rAF);
+      this.#frameWindow.cancelAnimationFrame(this.#rAF);
       this.#rAF = null;
     }
     InternalRenderTask.#canvasInUse.delete(this._canvas);
@@ -3779,9 +3789,16 @@ class InternalRenderTask {
     }
   }
 
+  // The window the canvas is drawn in: a page drawn into another window
+  // (e.g. a popup, while the script's own window is hidden) only gets frames
+  // from that window.
+  get #frameWindow() {
+    return this._canvas?.ownerDocument?.defaultView ?? window;
+  }
+
   _scheduleNext() {
     if (this._useRequestAnimationFrame) {
-      this.#rAF = window.requestAnimationFrame(() => {
+      this.#rAF = this.#frameWindow.requestAnimationFrame(() => {
         this.#rAF = null;
         this._nextBound().catch(this._cancelBound);
       });

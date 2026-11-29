@@ -32,6 +32,10 @@ class FontLoader {
 
   #styleSheet = null;
 
+  // Other documents (e.g. popup windows) that pages are drawn in: a canvas
+  // only sees the fonts of its own document.
+  #otherDocuments = new Set();
+
   constructor({
     ownerDocument = globalThis.document,
     styleElement = null, // For testing only.
@@ -52,14 +56,47 @@ class FontLoader {
     }
   }
 
+  addDocument(ownerDocument) {
+    if (
+      typeof PDFJSDev !== "undefined" &&
+      PDFJSDev.test("MOZCENTRAL || WORKER_THREAD")
+    ) {
+      return;
+    }
+    if (
+      !ownerDocument ||
+      ownerDocument === this._document ||
+      this.#otherDocuments.has(ownerDocument) ||
+      !this.isFontLoadingAPISupported
+    ) {
+      return;
+    }
+    this.#otherDocuments.add(ownerDocument);
+    for (const nativeFontFace of this.#nativeFontFaces) {
+      ownerDocument.fonts.add(nativeFontFace);
+    }
+  }
+
+  #forOtherDocuments(callback) {
+    for (const ownerDocument of this.#otherDocuments) {
+      if (!ownerDocument.defaultView) {
+        this.#otherDocuments.delete(ownerDocument); // The window is gone.
+        continue;
+      }
+      callback(ownerDocument.fonts);
+    }
+  }
+
   addNativeFontFace(nativeFontFace) {
     this.#nativeFontFaces.add(nativeFontFace);
     this._document.fonts.add(nativeFontFace);
+    this.#forOtherDocuments(fonts => fonts.add(nativeFontFace));
   }
 
   removeNativeFontFace(nativeFontFace) {
     this.#nativeFontFaces.delete(nativeFontFace);
     this._document.fonts.delete(nativeFontFace);
+    this.#forOtherDocuments(fonts => fonts.delete(nativeFontFace));
   }
 
   static async loadBinaryFontFace(fontSet, fontFace) {
@@ -119,8 +156,10 @@ class FontLoader {
   clear() {
     for (const nativeFontFace of this.#nativeFontFaces) {
       this._document.fonts.delete(nativeFontFace);
+      this.#forOtherDocuments(fonts => fonts.delete(nativeFontFace));
     }
     this.#nativeFontFaces.clear();
+    this.#otherDocuments.clear();
     this.#systemFonts.clear();
 
     if (typeof PDFJSDev !== "undefined" && PDFJSDev.test("WORKER_THREAD")) {
@@ -186,6 +225,7 @@ class FontLoader {
     this.#nativeFontFaces.add(fontFace);
     try {
       await FontLoader.loadBinaryFontFace(this._document.fonts, fontFace);
+      this.#forOtherDocuments(fonts => fonts.add(fontFace));
     } catch (ex) {
       warn(`Failed to load font '${fontFace.family}': '${ex}'.`);
       this.#nativeFontFaces.delete(fontFace);
