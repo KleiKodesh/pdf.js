@@ -324,8 +324,13 @@ class WorkerMessageHandler {
     }
 
     function setupDoc(data) {
+      // These run in promise callbacks: a document destroyed while it loads (a closed or switched
+      // tab) is expected teardown, so they stop quietly - a throw here was an uncaught
+      // "Worker was terminated" in the console (onFailure already returned the same way).
       function onSuccess(doc) {
-        ensureNotTerminated();
+        if (terminated) {
+          return;
+        }
         handler.send("GetDoc", { pdfInfo: doc });
       }
 
@@ -350,10 +355,14 @@ class WorkerMessageHandler {
       }
 
       function pdfManagerReady() {
-        ensureNotTerminated();
+        if (terminated) {
+          return;
+        }
 
         loadDocument(false).then(onSuccess, function (reason) {
-          ensureNotTerminated();
+          if (terminated) {
+            return;
+          }
 
           // Try again with recoveryMode == true
           if (!(reason instanceof XRefParseException)) {
@@ -361,7 +370,9 @@ class WorkerMessageHandler {
             return;
           }
           pdfManager.requestLoadedStream().then(function () {
-            ensureNotTerminated();
+            if (terminated) {
+              return;
+            }
 
             loadDocument(true).then(onSuccess, onFailure);
           }, onFailure);
