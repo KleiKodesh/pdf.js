@@ -14,6 +14,7 @@
  */
 
 import {
+  AbortException,
   AnnotationEditorPrefix,
   assert,
   createPromiseCapability,
@@ -867,7 +868,10 @@ class Page {
               /* collectByType */ null,
               this.ref
             ).catch(reason => {
-              warn(`_parsedAnnotations: "${reason}".`);
+              // The document was destroyed while its annotations were read.
+              if (!(reason instanceof AbortException)) {
+                warn(`_parsedAnnotations: "${reason}".`);
+              }
               return null;
             })
           );
