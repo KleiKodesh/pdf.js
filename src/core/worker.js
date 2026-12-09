@@ -538,6 +538,85 @@ class WorkerMessageHandler {
       return pdfManager.ensureCatalog("documentOutline");
     });
 
+    // KleiKodesh: each page's top text line (running header), for building a
+    // table of contents from headers. The text items stay in the worker.
+    handler.on("GetPageHeaders", async function ({ pageIds, zone }) {
+      const task = new WorkerTask("GetPageHeaders");
+      startWorkerTask(task);
+      try {
+        const headers = [];
+        for (const pageId of pageIds) {
+          if (task.terminated) {
+            return null;
+          }
+          let items = [];
+          const sink = {
+            desiredSize: Infinity,
+            ready: Promise.resolve(),
+            enqueue(chunk) {
+              for (const item of chunk.items) {
+                // Old fonts leak control codes; they are no text.
+                const str = item.str?.replaceAll(/\p{Cc}/gu, " ").trim();
+                if (str) {
+                  items.push({ ...item, str });
+                }
+              }
+            },
+          };
+          let header = null;
+          try {
+            const page = await pdfManager.getPage(pageId);
+            await page.extractTextContent({
+              handler,
+              task,
+              includeMarkedContent: false,
+              disableNormalization: false,
+              sink,
+            });
+            const [, bottom, , top] = page.view;
+            let topY = -Infinity,
+              topHeight = 0;
+            for (const item of items) {
+              if (item.transform[5] > topY) {
+                topY = item.transform[5];
+                topHeight = item.height;
+              }
+            }
+            if (items.length && top - topY <= (top - bottom) * zone) {
+              const tolerance = Math.max(topHeight, 1) / 2;
+              // Right to left (Hebrew books); a space only where there is a
+              // gap - some fonts give every glyph its own item.
+              const line = items
+                .filter(i => Math.abs(i.transform[5] - topY) <= tolerance)
+                .sort((a, b) => b.transform[4] - a.transform[4]);
+              header = "";
+              let prev = null;
+              for (const item of line) {
+                const gap = prev
+                  ? prev.transform[4] - (item.transform[4] + item.width)
+                  : 0;
+                if (prev && gap > Math.max(item.height, 1) * 0.15) {
+                  header += " ";
+                }
+                header += item.str;
+                prev = item;
+              }
+            }
+          } catch (ex) {
+            if (task.terminated) {
+              return null;
+            }
+            warn(`GetPageHeaders: page ${pageId + 1}: "${ex}".`);
+          }
+          items = null;
+          headers.push(header);
+        }
+        return headers;
+      } finally {
+        finishWorkerTask(task);
+      }
+    });
+
     handler.on("GetOptionalContentConfig", function () {
       return pdfManager.ensureCatalog("optionalContentConfig");
     });

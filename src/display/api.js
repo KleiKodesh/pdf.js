@@ -1022,6 +1022,27 @@ class PDFDocumentProxy {
   }
 
   /**
+   * KleiKodesh: the top text line of each page (its running header), found in
+   * the worker in one pass - no text items cross to the main thread.
+   * @param {object} [params]
+   * @param {number} [params.zone] - The line must lie within this share of the
+   *   page height from its top (default 0.15).
+   * @returns {Promise<Array<string|null>>} One entry per page (in the current
+   *   page order): the line's text, right to left items joined by spaces, or
+   *   null when the page has no text in that zone.
+   */
+  getPageHeaders({ zone = 0.15 } = {}) {
+    const pageIds = [];
+    for (let i = 1; i <= this.numPages; i++) {
+      pageIds.push(this.pagesMapper.getPageId(i) - 1);
+    }
+    return this._transport.messageHandler.sendWithPromise("GetPageHeaders", {
+      pageIds,
+      zone,
+    });
+  }
+
+  /**
    * @typedef {object} GetOptionalContentConfigParameters
    * @property {string} [intent] - Determines the optional content groups that
    *   are visible by default; valid values are:
