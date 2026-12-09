@@ -2377,6 +2377,7 @@ class PartialEvaluator {
     prevRefs = null,
     intersector = null,
     markedContentScope = "",
+    minY = null,
   }) {
     if (stream.isAsync) {
       const bytes = await stream.asyncGetBytes();
@@ -2595,6 +2596,16 @@ class PartialEvaluator {
         }
       }
       return 1;
+    }
+
+    // KleiKodesh: with `minY` (page space), text drawn wholly below it is
+    // skipped before any item is built - a header scan reads only the top.
+    function isBelowMinY() {
+      if (minY === null) {
+        return false;
+      }
+      const m = getCurrentTextTransform();
+      return m[5] + Math.hypot(m[2], m[3]) < minY;
     }
 
     function getCurrentTextTransform() {
@@ -3532,6 +3543,10 @@ class PartialEvaluator {
               self.ensureStateFont(stateManager.state);
               continue;
             }
+            if (isBelowMinY()) {
+              flushTextContentItem();
+              break;
+            }
 
             const spaceFactor =
               ((textState.font.vertical ? 1 : -1) * textState.fontSize) / 1000;
@@ -3570,6 +3585,10 @@ class PartialEvaluator {
               self.ensureStateFont(stateManager.state);
               continue;
             }
+            if (isBelowMinY()) {
+              flushTextContentItem();
+              break;
+            }
             buildTextContentItem({
               chars: args[0],
               extraSpacing: 0,
@@ -3585,6 +3604,10 @@ class PartialEvaluator {
               [textState.wordSpacing, textState.charSpacing] = args;
             }
             moveText(0, -textState.leading);
+            if (isBelowMinY()) {
+              flushTextContentItem();
+              break;
+            }
             buildTextContentItem({ chars: args.at(-1), extraSpacing: 0 });
             break;
           case OPS.paintXObject:
@@ -3684,6 +3707,7 @@ class PartialEvaluator {
                     keepWhiteSpace,
                     prevRefs: seenRefs,
                     markedContentScope: xObjMarkedContentScope,
+                    minY,
                   })
                   .then(function () {
                     if (!sinkWrapper.enqueueInvoked) {

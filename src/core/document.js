@@ -700,6 +700,7 @@ class Page {
     debugTextLayerFonts = false,
     sink,
     intersector = null,
+    minY = null,
   }) {
     const contentStreamPromise = this.getContentStream();
     const resourcesPromise = this.loadResources(RESOURCES_KEYS_TEXT_CONTENT);
@@ -732,6 +733,7 @@ class Page {
       viewBox: this.view,
       lang,
       intersector,
+      minY,
     });
     textLayerFonts?.send();
   }

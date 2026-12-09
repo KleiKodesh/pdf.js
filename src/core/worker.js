@@ -539,82 +539,111 @@ class WorkerMessageHandler {
     });
 
     // KleiKodesh: each page's top text line (running header), for building a
-    // table of contents from headers. The text items stay in the worker.
-    handler.on("GetPageHeaders", async function ({ pageIds, zone }) {
+    // table of contents from headers. The text items stay in the worker; one
+    // chunk per page is streamed, and the loop yields to the event loop after
+    // each page so rendering and other requests are served in between.
+    handler.on("GetPageHeaders", function ({ pageIds, zone }, sink) {
       const task = new WorkerTask("GetPageHeaders");
       startWorkerTask(task);
-      try {
-        const headers = [];
-        for (const pageId of pageIds) {
-          if (task.terminated) {
-            return null;
-          }
-          let items = [];
-          const sink = {
-            desiredSize: Infinity,
-            ready: Promise.resolve(),
-            enqueue(chunk) {
-              for (const item of chunk.items) {
-                // Old fonts leak control codes; they are no text.
-                const str = item.str?.replaceAll(/\p{Cc}/gu, " ").trim();
-                if (str) {
-                  items.push({ ...item, str });
-                }
+      let cancelled = false;
+      sink.onCancel = () => {
+        cancelled = true;
+      };
+      const pageHeader = async pageId => {
+        const items = [];
+        const textSink = {
+          desiredSize: Infinity,
+          ready: Promise.resolve(),
+          enqueue(chunk) {
+            for (const item of chunk.items) {
+              // Old fonts leak control codes; they are no text.
+              const str = item.str?.replaceAll(/\p{Cc}/gu, " ").trim();
+              if (str) {
+                items.push({ ...item, str });
               }
-            },
-          };
+            }
+          },
+        };
+        const page = await pdfManager.getPage(pageId);
+        const [, bottom, , top] = page.view;
+        await page.extractTextContent({
+          handler,
+          task,
+          includeMarkedContent: false,
+          disableNormalization: false,
+          sink: textSink,
+          // Only the header zone is read (the rest is skipped unbuilt).
+          minY: top - (top - bottom) * zone,
+        });
+        let topY = -Infinity,
+          topHeight = 0;
+        for (const item of items) {
+          if (item.transform[5] > topY) {
+            topY = item.transform[5];
+            topHeight = item.height;
+          }
+        }
+        if (!items.length || top - topY > (top - bottom) * zone) {
+          return null;
+        }
+        const tolerance = Math.max(topHeight, 1) / 2;
+        // Right to left (Hebrew books); a space only where there is a gap -
+        // some fonts give every glyph its own item.
+        const line = items
+          .filter(i => Math.abs(i.transform[5] - topY) <= tolerance)
+          .sort((a, b) => b.transform[4] - a.transform[4]);
+        let header = "";
+        let prev = null;
+        for (const item of line) {
+          const gap = prev
+            ? prev.transform[4] - (item.transform[4] + item.width)
+            : 0;
+          if (prev && gap > Math.max(item.height, 1) * 0.15) {
+            header += " ";
+          }
+          header += item.str;
+          prev = item;
+        }
+        return header;
+      };
+      const yieldToEvents = () =>
+        new Promise(r => {
+          setTimeout(r, 0);
+        });
+      let sliceStart = performance.now();
+      (async () => {
+        for (let index = 0; index < pageIds.length; index++) {
+          if (cancelled || task.terminated) {
+            return;
+          }
           let header = null;
           try {
-            const page = await pdfManager.getPage(pageId);
-            await page.extractTextContent({
-              handler,
-              task,
-              includeMarkedContent: false,
-              disableNormalization: false,
-              sink,
-            });
-            const [, bottom, , top] = page.view;
-            let topY = -Infinity,
-              topHeight = 0;
-            for (const item of items) {
-              if (item.transform[5] > topY) {
-                topY = item.transform[5];
-                topHeight = item.height;
-              }
-            }
-            if (items.length && top - topY <= (top - bottom) * zone) {
-              const tolerance = Math.max(topHeight, 1) / 2;
-              // Right to left (Hebrew books); a space only where there is a
-              // gap - some fonts give every glyph its own item.
-              const line = items
-                .filter(i => Math.abs(i.transform[5] - topY) <= tolerance)
-                .sort((a, b) => b.transform[4] - a.transform[4]);
-              header = "";
-              let prev = null;
-              for (const item of line) {
-                const gap = prev
-                  ? prev.transform[4] - (item.transform[4] + item.width)
-                  : 0;
-                if (prev && gap > Math.max(item.height, 1) * 0.15) {
-                  header += " ";
-                }
-                header += item.str;
-                prev = item;
-              }
-            }
+            header = await pageHeader(pageIds[index]);
           } catch (ex) {
             if (task.terminated) {
-              return null;
+              return;
             }
-            warn(`GetPageHeaders: page ${pageId + 1}: "${ex}".`);
+            warn(`GetPageHeaders: page ${pageIds[index] + 1}: "${ex}".`);
           }
-          items = null;
-          headers.push(header);
+          sink.enqueue({ pageIndex: index, header }, 1);
+          await sink.ready;
+          // Let rendering in after ~10 ms of work (not after every page: a
+          // nested timer costs ~4 ms each).
+          if (performance.now() - sliceStart > 10) {
+            await yieldToEvents();
+            sliceStart = performance.now();
+          }
         }
-        return headers;
-      } finally {
-        finishWorkerTask(task);
-      }
+        sink.close();
+      })()
+        .catch(reason => {
+          if (!task.terminated) {
+            sink.error(reason);
+          }
+        })
+        .finally(() => {
+          finishWorkerTask(task);
+        });
     });
 
     handler.on("GetOptionalContentConfig", function () {

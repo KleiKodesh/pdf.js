@@ -1023,23 +1023,26 @@ class PDFDocumentProxy {
 
   /**
    * KleiKodesh: the top text line of each page (its running header), found in
-   * the worker in one pass - no text items cross to the main thread.
+   * the worker - no text items cross to the main thread. Streamed one page at
+   * a time, in page order; the worker serves rendering between pages.
+   * Cancel the stream to stop the scan.
    * @param {object} [params]
    * @param {number} [params.zone] - The line must lie within this share of the
    *   page height from its top (default 0.15).
-   * @returns {Promise<Array<string|null>>} One entry per page (in the current
-   *   page order): the line's text, right to left items joined by spaces, or
-   *   null when the page has no text in that zone.
+   * @returns {ReadableStream<{pageIndex: number, header: string|null}>} One
+   *   chunk per page (pageIndex in the current page order): the line's text,
+   *   right to left, or null when the page has no text in that zone.
    */
-  getPageHeaders({ zone = 0.15 } = {}) {
+  streamPageHeaders({ zone = 0.15 } = {}) {
     const pageIds = [];
     for (let i = 1; i <= this.numPages; i++) {
       pageIds.push(this.pagesMapper.getPageId(i) - 1);
     }
-    return this._transport.messageHandler.sendWithPromise("GetPageHeaders", {
-      pageIds,
-      zone,
-    });
+    return this._transport.messageHandler.sendWithStream(
+      "GetPageHeaders",
+      { pageIds, zone },
+      { highWaterMark: 16 }
+    );
   }
 
   /**
