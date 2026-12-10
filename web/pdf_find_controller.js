@@ -529,6 +529,11 @@ class PDFFindController {
     eventBus.on("find", this.#onFind.bind(this), internalOpt);
     eventBus.on("findbarclose", this.#onFindBarClose.bind(this), internalOpt);
     eventBus.on("pagesedited", this.#onPagesEdited.bind(this), internalOpt);
+    eventBus.on(
+      "textlayerrendered",
+      this.#onTextLayerRendered.bind(this),
+      internalOpt
+    );
   }
 
   get highlightMatches() {
@@ -1188,6 +1193,151 @@ class PDFFindController {
     }
   }
 
+  // ---- Matches found by another search (KleiKodesh) ----
+  // The app's in-document search runs in its own process and says which pages
+  // hold matches. This controller then only marks them: a page's text is read
+  // when the page is drawn (its text layer) or a match on it is shown, never
+  // in advance, and no other page is read.
+
+  /** @type {{ pages: Set<number>, generation: number } | null} */
+  #external = null;
+
+  #externalGeneration = 0;
+
+  /**
+   * Shows the matches of a search done elsewhere: `query` (a string, or the
+   * words to mark) on the pages listed, as the find options say. Replaces any
+   * search shown before. More pages may follow (`addMatchPages`).
+   * @param {object} params
+   * @param {string | string[]} params.query
+   * @param {Iterable<number>} params.pages - 0-based pages holding matches.
+   * @param {boolean} [params.caseSensitive]
+   * @param {boolean} [params.entireWord]
+   * @param {boolean} [params.matchDiacritics]
+   */
+  showMatches({
+    query,
+    pages,
+    caseSensitive = false,
+    entireWord = false,
+    matchDiacritics = false,
+  }) {
+    if (this._findTimeout) {
+      clearTimeout(this._findTimeout);
+      this._findTimeout = null;
+    }
+    this.#state = {
+      type: "external",
+      query,
+      caseSensitive,
+      entireWord,
+      matchDiacritics,
+      highlightAll: true,
+      findPrevious: false,
+    };
+    this._dirtyMatch = false;
+    this._resumePageIdx = null;
+    this._highlightMatches = true;
+    this._scrollMatches = false;
+    this._selected = { pageIdx: -1, matchIdx: -1 };
+    this._pageMatches = [];
+    this._pageMatchesLength = [];
+    this._matchesCountTotal = 0;
+    this.#external = {
+      pages: new Set(),
+      generation: ++this.#externalGeneration,
+    };
+    this.#updateAllPages(); // the old marks wiped
+    this.addMatchPages(pages);
+  }
+
+  /** More pages holding matches of the search shown (`showMatches`). */
+  addMatchPages(pages) {
+    const external = this.#external;
+    if (!external) {
+      return;
+    }
+    for (const i of pages) {
+      if (external.pages.has(i)) {
+        continue;
+      }
+      external.pages.add(i);
+      // Marked now only when it is on screen; others when they are drawn.
+      if (this.onIsPageVisible?.(i + 1)) {
+        this.ensurePageMatches(i).catch(ex =>
+          console.error(`Unable to find the matches on page ${i + 1}`, ex)
+        );
+      }
+    }
+  }
+
+  /**
+   * The matches on page `pageIndex` (0-based) of the search shown, found on
+   * the page's text (read now if needed); false when the page holds none or
+   * another search replaced this one meanwhile.
+   * @returns {Promise<boolean>}
+   */
+  async ensurePageMatches(pageIndex) {
+    const external = this.#external;
+    if (!external?.pages.has(pageIndex) || !this._pdfDocument) {
+      return false;
+    }
+    if (!this._pageMatches[pageIndex]) {
+      await this.#ensureExtractText(pageIndex);
+      if (this.#external !== external) {
+        return false;
+      }
+      if (!this._pageMatches[pageIndex]) {
+        this.#calculateMatch(pageIndex);
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Shows match `occurrence` (0-based) on page `pageIndex` of the search
+   * shown: selected, its page scrolled to and the match into view.
+   */
+  async selectMatch(pageIndex, occurrence) {
+    const external = this.#external;
+    if (!(await this.ensurePageMatches(pageIndex)) || this.#external !== external) {
+      return;
+    }
+    const count = this._pageMatches[pageIndex]?.length ?? 0;
+    const previousPage = this._selected.pageIdx;
+    this._selected = {
+      pageIdx: pageIndex,
+      matchIdx: count ? Math.min(occurrence, count - 1) : -1,
+    };
+    this._scrollMatches = true;
+    if (previousPage !== -1 && previousPage !== pageIndex) {
+      this.#updatePage(previousPage);
+    }
+    if (count === 0) {
+      this._linkService.page = pageIndex + 1; // the page at least
+    }
+    this.#updatePage(pageIndex);
+  }
+
+  /** Stops showing the search's matches (`showMatches`). */
+  clearMatches() {
+    this.#external = null;
+    this.#state = null;
+    this._highlightMatches = false;
+    this._selected = { pageIdx: -1, matchIdx: -1 };
+    this._pageMatches = [];
+    this._pageMatchesLength = [];
+    this.#updateAllPages();
+  }
+
+  #onTextLayerRendered({ pageNumber }) {
+    if (this.#external?.pages.has(pageNumber - 1)) {
+      this.ensurePageMatches(pageNumber - 1).catch(ex =>
+        console.error(`Unable to find the matches on page ${pageNumber}`, ex)
+      );
+    }
+  }
+
   #updatePage(index) {
     if (this._scrollMatches && this._selected.pageIdx === index) {
       // If the page is selected, scroll the page into view, which triggers
@@ -1389,6 +1539,10 @@ class PDFFindController {
   #onPagesEdited({ pagesMapper, type, pageNumbers }) {
     // The text index follows the file's page order: not usable after an edit.
     this.textIndex = null;
+    // Matches found elsewhere name pages of the old order: no longer shown.
+    if (this.#external && type !== "copy" && type !== "cancelCopy") {
+      this.clearMatches();
+    }
     this.#indexCounts = null;
     if (this._extractTextPromises.length === 0) {
       return;
