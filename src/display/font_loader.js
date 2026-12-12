@@ -159,7 +159,8 @@ class FontLoader {
       this.#forOtherDocuments(fonts => fonts.delete(nativeFontFace));
     }
     this.#nativeFontFaces.clear();
-    this.#otherDocuments.clear();
+    // Keep #otherDocuments: a cleanup only drops the fonts, the windows still draw
+    // the document and need the fonts loaded after it (dead windows are pruned).
     this.#systemFonts.clear();
 
     if (typeof PDFJSDev !== "undefined" && PDFJSDev.test("WORKER_THREAD")) {
