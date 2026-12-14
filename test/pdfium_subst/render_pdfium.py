@@ -42,7 +42,7 @@ def install_empty_font_info():
 
 def main():
     pdf_path, scale, out = sys.argv[1], float(sys.argv[2]), sys.argv[3]
-    print("pypdfium2", pdfium.V_PYPDFIUM2, "PDFium", pdfium.V_LIBPDFIUM)
+    print("pypdfium2", getattr(pdfium, "PYPDFIUM_INFO", ""), getattr(pdfium, "PDFIUM_INFO", ""))
     install_empty_font_info()
     doc = pdfium.PdfDocument(pdf_path)
     page = doc[0]
