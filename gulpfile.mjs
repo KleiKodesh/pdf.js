@@ -794,7 +794,7 @@ function createWasmBundle({ includeQuickJS = true } = {}) {
     ["hellbox", ["*.wasm", "hellbox_nowasm_fallback.js", "LICENSE_HELLBOX"]],
     ["jbig2", ["*.wasm", "jbig2_nowasm_fallback.js", "LICENSE_*"]],
     // Built in CI from source (external/pdfium_glyph/build.sh).
-    ["pdfium_glyph", ["pdfium_glyph.wasm", "LICENSE_*"]],
+    ["pdfium_glyph", ["pdfium_glyph.wa[s]m", "LICENSE_*"]],
   ];
   if (includeQuickJS) {
     modules.push([
