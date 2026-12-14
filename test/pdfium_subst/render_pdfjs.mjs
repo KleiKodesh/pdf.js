@@ -13,7 +13,7 @@ import puppeteer from "puppeteer";
 const [genericDir, testDir, jobsPath, wasmDir = "wasm", tag = ""] =
   process.argv.slice(2);
 const jobs = JSON.parse(fs.readFileSync(jobsPath, "utf8"));
-const here = path.dirname(new URL(import.meta.url).pathname);
+const here = import.meta.dirname;
 const TYPES = {
   ".html": "text/html",
   ".mjs": "text/javascript",

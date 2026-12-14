@@ -3052,6 +3052,11 @@ class CanvasGraphics {
       }
     } else {
       lineWidth /= scale;
+      if (needsStroke && font.pdfiumGlyphs?.handle) {
+        // RasterizeStroke (cfx_agg_devicedriver.cpp L330-335): a stroke is
+        // never thinner than one device pixel.
+        lineWidth = Math.max(lineWidth, this.getSinglePixelWidth());
+      }
     }
 
     if (fontSizeScale !== 1.0) {
@@ -3170,6 +3175,15 @@ class CanvasGraphics {
       const accent = glyph.accent;
       let scaledX, scaledY, measure;
       let width = glyph.width;
+      if (!vertical && pdfiumGlyphs?.handle) {
+        const faceWidth = pdfiumGlyphs.rasterizer.advanceWidth(
+          pdfiumGlyphs.handle,
+          glyph.originalCharCode
+        );
+        if (faceWidth !== null) {
+          width = faceWidth;
+        }
+      }
       if (vertical) {
         const vmetric = glyph.vmetric;
         const vx = -vmetric[1] * widthAdvanceScale;

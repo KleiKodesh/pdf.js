@@ -284,6 +284,21 @@ class PdfiumGlyphRasterizer {
   }
 
   /**
+   * The advance of a substituted simple font without /Widths: PDFium's
+   * CPDF_TextObject::CalcPositionData (via CPDF_Font::GetCharWidthF) advances
+   * by the face width (LoadCharMetrics), not a PDF width. `null` otherwise.
+   */
+  advanceWidth(handle, code) {
+    const subst = handle.subst;
+    return !subst ||
+      subst.cid ||
+      !subst.useFontWidth ||
+      !(code >= 0 && code < 256)
+      ? null
+      : this.#charWidth(handle, code);
+  }
+
+  /**
    * CPDF_FaceBasedSimpleFont::GetCharWidth (L112-123) with LoadCharMetrics'
    * width part (L39-79): TextCharPos::font_char_width_ of a substituted font.
    */

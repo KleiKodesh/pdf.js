@@ -19,7 +19,7 @@ from fontTools.ttLib import TTFont
 from pdfgen import Pdf, pdf_string
 
 W, H = 612, 792
-CELL_W, CELL_H = 190, 104
+CELL_W, CELL_H = 190, 100
 
 
 def cell(c, r):
