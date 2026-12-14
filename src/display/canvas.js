@@ -2849,10 +2849,12 @@ class CanvasGraphics {
    * for TrueType / OpenType programs); larger ones are filled from their
    * outline (CFX_RenderDevice::DrawNormalText -> DrawTextPath). Everything
    * else (stroke, clip, patterns) goes through paintChar's outline path.
+   * `m` = ctx.getTransform() when the caller has it, else null.
    */
   #paintPdfiumChar(
     opIdx,
     run,
+    m,
     character,
     x,
     y,
@@ -2868,7 +2870,7 @@ class CanvasGraphics {
     }
     if (run) {
       const em = current.fontSize / current.fontSizeScale;
-      const m = ctx.getTransform();
+      m ??= ctx.getTransform();
       // PDFium's char2device: glyph space (y up) to device space (y up).
       const a = m.a * em,
         b = -m.b * em;
@@ -3125,7 +3127,10 @@ class CanvasGraphics {
 
     let x = 0,
       i,
-      glyphPatterns = null;
+      glyphPatterns = null,
+      // The transform of the glyphs drawn without their own save(): read once
+      // (getTransform allocates a DOMMatrix).
+      pdfiumTransform = null;
     for (i = 0; i < glyphsLength; ++i) {
       const glyph = glyphs[i];
       if (typeof glyph === "number") {
@@ -3235,9 +3240,14 @@ class CanvasGraphics {
       // file or if there isn't a font file so the fallback font is shown.
       if (this.contentVisible && (glyph.isInFont || font.missingFile)) {
         if (pdfiumGlyphs) {
+          const m =
+            pdfiumRun && !restoreNeeded
+              ? (pdfiumTransform ??= ctx.getTransform())
+              : null;
           this.#paintPdfiumChar(
             opIdx,
             pdfiumRun,
+            m,
             character,
             scaledX,
             scaledY,
@@ -3249,6 +3259,7 @@ class CanvasGraphics {
             this.#paintPdfiumChar(
               opIdx,
               pdfiumRun,
+              m,
               accent.fontChar,
               scaledX + (fontSize * accent.offset.x) / fontSizeScale,
               scaledY - (fontSize * accent.offset.y) / fontSizeScale,
