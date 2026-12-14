@@ -16,7 +16,7 @@ WORK="${PDFIUM_GLYPH_WORK:-$(mktemp -d)}"
 mkdir -p "$WORK/freetype" "$WORK/inc/freetype-custom-config"
 
 pdfium_file() { # $1 = path in the PDFium repo, $2 = destination
-  curl -fsSL "https://pdfium.googlesource.com/pdfium/+/$PDFIUM_COMMIT/$1?format=TEXT" | base64 -d > "$2"
+  curl -fsSL --retry 6 --retry-delay 10 --retry-all-errors "https://pdfium.googlesource.com/pdfium/+/$PDFIUM_COMMIT/$1?format=TEXT" | base64 -d > "$2"
 }
 
 # The FreeType pin must match the PDFium commit's DEPS.
@@ -30,7 +30,7 @@ pdfium_file third_party/freetype/include/freetype-custom-config/ftoption.h "$WOR
 pdfium_file third_party/freetype/include/freetype-custom-config/ftmodule.h "$WORK/inc/freetype-custom-config/ftmodule.h"
 pdfium_file third_party/freetype/include/pstables.h "$WORK/inc/pstables.h"
 
-curl -fsSL "https://chromium.googlesource.com/chromium/src/third_party/freetype2/+archive/$FREETYPE_COMMIT.tar.gz" \
+curl -fsSL --retry 6 --retry-delay 10 --retry-all-errors "https://chromium.googlesource.com/chromium/src/third_party/freetype2/+archive/$FREETYPE_COMMIT.tar.gz" \
   | tar -xz -C "$WORK/freetype"
 
 F="$WORK/freetype/src"
