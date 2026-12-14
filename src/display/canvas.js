@@ -2643,9 +2643,22 @@ class CanvasGraphics {
     );
     const patternFill = current.patternFill && !font.missingFile;
     const patternStroke = current.patternStroke && !font.missingFile;
+    const { pdfiumGlyphs } = font;
 
     let path;
-    if (
+    if (pdfiumGlyphs) {
+      // PDFium draws stroked, clipped, pattern and large text from the glyph
+      // outline (CPDF_RenderStatus::ProcessText -> DrawTextPath,
+      // CFX_Face::LoadGlyphPath).
+      const { rasterizer, handle } = pdfiumGlyphs;
+      if (!handle) {
+        return; // The font failed to load; logged by FontLoader.
+      }
+      path = rasterizer.glyphPath(
+        handle,
+        rasterizer.glyphIndex(handle, character)
+      );
+    } else if (
       (font.disableFontFace ||
         isAddToPathSet ||
         patternFill ||
@@ -2655,7 +2668,10 @@ class CanvasGraphics {
       path = font.getPathGenerator(this.commonObjs, character);
     }
 
-    if (path && (font.disableFontFace || patternFill || patternStroke)) {
+    if (
+      path &&
+      (pdfiumGlyphs || font.disableFontFace || patternFill || patternStroke)
+    ) {
       ctx.save();
       ctx.translate(x, y);
       ctx.scale(fontSize, -fontSize);
@@ -2710,7 +2726,7 @@ class CanvasGraphics {
         }
       }
       ctx.restore();
-    } else {
+    } else if (!pdfiumGlyphs) {
       if (
         fillStrokeMode === TextRenderingMode.FILL ||
         fillStrokeMode === TextRenderingMode.FILL_STROKE
@@ -2759,6 +2775,68 @@ class CanvasGraphics {
         y
       );
     }
+  }
+
+  /**
+   * One glyph the way PDFium draws it. In a DrawNormalText run, glyphs up to
+   * 50 device pixels are rasterised by CFX_Face::RenderGlyph (LCD, hinted
+   * for TrueType / OpenType programs); larger ones are filled from their
+   * outline (CFX_RenderDevice::DrawNormalText -> DrawTextPath). Everything
+   * else (stroke, clip, patterns) goes through paintChar's outline path.
+   */
+  #paintPdfiumChar(
+    opIdx,
+    run,
+    character,
+    x,
+    y,
+    measure,
+    patternFillTransform,
+    patternStrokeTransform
+  ) {
+    const { ctx, current } = this;
+    const { font } = current;
+    const { rasterizer, handle } = font.pdfiumGlyphs;
+    if (!handle) {
+      return; // The font failed to load; logged by FontLoader.
+    }
+    if (run) {
+      const em = current.fontSize / current.fontSizeScale;
+      const m = ctx.getTransform();
+      // PDFium's char2device: glyph space (y up) to device space (y up).
+      const a = m.a * em,
+        b = -m.b * em;
+      if (Math.abs(a) + Math.abs(b) <= 50) {
+        rasterizer.addGlyph(
+          handle,
+          rasterizer.glyphIndex(handle, character),
+          a,
+          b,
+          -m.c * em,
+          m.d * em,
+          m.a * x + m.c * y + m.e,
+          m.b * x + m.d * y + m.f
+        );
+        this.dependencyTracker?.recordCharacterBBox(
+          opIdx,
+          ctx,
+          measure ? { bbox: null } : font,
+          em,
+          x,
+          y,
+          () => measure ?? ctx.measureText(character)
+        );
+        return;
+      }
+    }
+    this.paintChar(
+      opIdx,
+      character,
+      x,
+      y,
+      patternFillTransform,
+      patternStrokeTransform
+    );
   }
 
   get isFontSubpixelAAEnabled() {
@@ -2902,6 +2980,14 @@ class CanvasGraphics {
       );
     }
 
+    const { pdfiumGlyphs } = font;
+    // One CFX_RenderDevice::DrawNormalText call per showText: fill-only text
+    // in a plain colour (CPDF_RenderStatus::ProcessText).
+    const pdfiumRun =
+      !!pdfiumGlyphs?.handle &&
+      simpleFillText &&
+      pdfiumGlyphs.rasterizer.beginRun(ctx.fillStyle);
+
     if (font.isInvalidPDFjsFont) {
       const chars = [];
       let width = 0;
@@ -2910,7 +2996,10 @@ class CanvasGraphics {
         width += glyph.width;
       }
       const joinedChars = chars.join("");
-      ctx.fillText(joinedChars, 0, 0);
+      if (!pdfiumGlyphs) {
+        // With PDFium glyphs this font has no program: logged by FontLoader.
+        ctx.fillText(joinedChars, 0, 0);
+      }
       if (this.dependencyTracker !== null) {
         const measure = ctx.measureText(joinedChars);
         this.dependencyTracker
@@ -3037,7 +3126,30 @@ class CanvasGraphics {
       // Only attempt to draw the glyph if it is actually in the embedded font
       // file or if there isn't a font file so the fallback font is shown.
       if (this.contentVisible && (glyph.isInFont || font.missingFile)) {
-        if (simpleFillText && !accent) {
+        if (pdfiumGlyphs) {
+          this.#paintPdfiumChar(
+            opIdx,
+            pdfiumRun,
+            character,
+            scaledX,
+            scaledY,
+            measure,
+            patternFillTransform,
+            patternStrokeTransform
+          );
+          if (accent) {
+            this.#paintPdfiumChar(
+              opIdx,
+              pdfiumRun,
+              accent.fontChar,
+              scaledX + (fontSize * accent.offset.x) / fontSizeScale,
+              scaledY - (fontSize * accent.offset.y) / fontSizeScale,
+              null,
+              patternFillTransform,
+              patternStrokeTransform
+            );
+          }
+        } else if (simpleFillText && !accent) {
           // common case
           ctx.fillText(character, scaledX, scaledY);
 
@@ -3090,6 +3202,9 @@ class CanvasGraphics {
       current.y -= x;
     } else {
       current.x += x * textHScale;
+    }
+    if (pdfiumRun) {
+      pdfiumGlyphs.rasterizer.finishRun(ctx);
     }
     ctx.restore();
     this.compose();

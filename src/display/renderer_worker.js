@@ -53,6 +53,8 @@ class RendererMessageHandler {
   // Set for the document once a mesh pattern is received.
   static #hasMeshPattern = false;
 
+  static #pdfiumGlyphsWasmUrl = null;
+
   static #objsMap = new Map();
 
   // Shared operator lists, keyed by page and list ids.
@@ -337,6 +339,8 @@ class RendererMessageHandler {
 
       this.#enableHWA = data.enableHWA;
       this.#enableWebGPU = data.enableWebGPU;
+      this.#pdfiumGlyphsWasmUrl = data.pdfiumGlyphsWasmUrl ?? null;
+      this.#fontLoader.enablePdfiumGlyphs(this.#pdfiumGlyphsWasmUrl);
 
       if (this.#enableWebGPU) {
         initGPU(); // Start early, so it overlaps with page loading.
@@ -583,6 +587,7 @@ class RendererMessageHandler {
     // Isolate pending font loads from the next connection.
     this.#commonObjs = new PDFObjects();
     this.#fontLoader = new FontLoader({ ownerDocument: globalThis });
+    this.#fontLoader.enablePdfiumGlyphs(this.#pdfiumGlyphsWasmUrl);
     // Recreate the factories with the next connection's options.
     this.#canvasFactory = null;
     this.#filterFactory?.destroy();

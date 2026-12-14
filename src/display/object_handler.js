@@ -93,26 +93,27 @@ class ObjectHandler {
           exportedData.extra
         );
 
-        this.fontLoader
-          .bind(font)
-          .catch(() =>
+        Promise.all([
+          this.fontLoader.bind(font).catch(() =>
             this.messageHandler
               .sendWithPromise("FontFallback", { id })
               .catch(reason => {
                 warn(`FontFallback failed for "${id}": ${reason}`);
               })
-          )
-          .finally(() => {
-            if (!font.fontExtraProperties) {
-              // Immediately release the `font.data` property once the font
-              // has been attached to the DOM, since it's no longer needed,
-              // rather than waiting for a `PDFDocumentProxy.cleanup` call.
-              // Since `font.data` could be very large, e.g. in some cases
-              // multiple megabytes, this will help reduce memory usage.
-              font.clearData();
-            }
-            this.commonObjs.resolve(id, font);
-          });
+          ),
+          // Needs `font.data`, so it must finish before `clearData` below.
+          this.fontLoader.bindPdfiumGlyphs(font),
+        ]).finally(() => {
+          if (!font.fontExtraProperties) {
+            // Immediately release the `font.data` property once the font
+            // has been attached to the DOM, since it's no longer needed,
+            // rather than waiting for a `PDFDocumentProxy.cleanup` call.
+            // Since `font.data` could be very large, e.g. in some cases
+            // multiple megabytes, this will help reduce memory usage.
+            font.clearData();
+          }
+          this.commonObjs.resolve(id, font);
+        });
         break;
       case "FontPath":
         this.commonObjs.resolve(id, new FontPathInfo(exportedData));

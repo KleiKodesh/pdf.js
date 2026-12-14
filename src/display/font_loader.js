@@ -23,6 +23,7 @@ import {
   warn,
 } from "../shared/util.js";
 import { makePathFromDrawOPS } from "./display_utils.js";
+import { PdfiumGlyphRasterizer } from "./pdfium_glyph.js";
 import { serializeFontFamily } from "../shared/css_utils.js";
 
 class FontLoader {
@@ -35,6 +36,11 @@ class FontLoader {
   // Other documents (e.g. popup windows) that pages are drawn in: a canvas
   // only sees the fonts of its own document.
   #otherDocuments = new Set();
+
+  // PDFium glyph rasteriser (pdfium_glyph.wasm), when enabled.
+  #pdfiumGlyphs = null;
+
+  #pdfiumRasterizer = null;
 
   constructor({
     ownerDocument = globalThis.document,
@@ -153,14 +159,79 @@ class FontLoader {
     return (this.#styleSheet = this.styleElement.sheet);
   }
 
+  /**
+   * Draw text with PDFium's glyph rasteriser: every font gets a FreeType face
+   * in pdfium_glyph.wasm (loaded from `wasmUrl`) before it is used.
+   */
+  enablePdfiumGlyphs(wasmUrl) {
+    if (this.#pdfiumGlyphs || !wasmUrl) {
+      return;
+    }
+    this.#pdfiumGlyphs = PdfiumGlyphRasterizer.create(wasmUrl).then(
+      rasterizer => (this.#pdfiumRasterizer = rasterizer),
+      reason => {
+        // eslint-disable-next-line no-console
+        console.error(
+          `PDFium glyphs: pdfium_glyph.wasm failed to load from ${wasmUrl}; ` +
+            "text is not drawn.",
+          reason
+        );
+        throw reason;
+      }
+    );
+    this.#pdfiumGlyphs.catch(() => {});
+  }
+
+  /**
+   * Gives `font` its PDFium face (`font.pdfiumGlyphs`). Must run before the
+   * font data is cleared. Failures are logged and leave `error` set: the
+   * font's text is then not drawn.
+   */
+  async bindPdfiumGlyphs(font) {
+    if (!this.#pdfiumGlyphs || font.isType3Font || font.pdfiumGlyphs) {
+      return;
+    }
+    let rasterizer;
+    try {
+      rasterizer = await this.#pdfiumGlyphs;
+    } catch (reason) {
+      font.pdfiumGlyphs = { handle: null, error: String(reason) };
+      return;
+    }
+    const { data, loadedName } = font;
+    let error = null;
+    if (!data) {
+      error =
+        `font ${loadedName} (${font.fallbackName}) has no font program ` +
+        `(missingFile: ${font.missingFile}, systemFontInfo: ` +
+        `${!!font.systemFontInfo}); system font substitution is not ported`;
+    } else {
+      try {
+        font.pdfiumGlyphs = {
+          rasterizer,
+          handle: rasterizer.addFont(data, !!font.sfntFile),
+          error: null,
+        };
+        return;
+      } catch (ex) {
+        error = `font ${loadedName}: ${ex.message}`;
+      }
+    }
+    font.pdfiumGlyphs = { handle: null, error };
+    // eslint-disable-next-line no-console
+    console.error(`PDFium glyphs: ${error}; its text is not drawn.`, font);
+  }
+
   clear() {
+    this.#pdfiumRasterizer?.clear();
     for (const nativeFontFace of this.#nativeFontFaces) {
       this._document.fonts.delete(nativeFontFace);
       this.#forOtherDocuments(fonts => fonts.delete(nativeFontFace));
     }
     this.#nativeFontFaces.clear();
-    // Keep #otherDocuments: a cleanup only drops the fonts, the windows still draw
-    // the document and need the fonts loaded after it (dead windows are pruned).
+    // Keep #otherDocuments: a cleanup only drops the fonts, the windows still
+    // draw the document and need the fonts loaded after it (dead windows are
+    // pruned).
     this.#systemFonts.clear();
 
     if (typeof PDFJSDev !== "undefined" && PDFJSDev.test("WORKER_THREAD")) {
@@ -618,6 +689,10 @@ class FontFaceObject {
 
   get vertical() {
     return this.#fontData.vertical;
+  }
+
+  get sfntFile() {
+    return this.#fontData.sfntFile;
   }
 
   get bbox() {

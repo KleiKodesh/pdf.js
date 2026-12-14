@@ -163,6 +163,10 @@ class FontInfo {
     return shadow(this, "vertical", this.#readBoolean(9));
   }
 
+  get sfntFile() {
+    return shadow(this, "sfntFile", this.#readBoolean(10));
+  }
+
   #readArray(offset, arrLen, lookupName, increment) {
     const len = this.#view.getUint8(offset++);
     if (len === 0) {

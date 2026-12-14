@@ -35,6 +35,7 @@ class FONT_INFO {
     "missingFile",
     "remeasure",
     "vertical",
+    "sfntFile",
   ];
 
   static strings = ["fallbackName", "generatedFontName", "loadedName"];

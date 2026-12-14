@@ -64,6 +64,7 @@ describe("obj_bin_transform", function () {
       missingFile: true,
       remeasure: true,
       vertical: true,
+      sfntFile: true,
       bbox: [1, 1, 1, 1],
       fontMatrix: [1, 1, 1, 1, 1, 1],
       fallbackName: "string",
@@ -139,6 +140,7 @@ describe("obj_bin_transform", function () {
           expect(deserialized.missingFile).toBeTrue();
           expect(deserialized.remeasure).toBeTrue();
           expect(deserialized.vertical).toBeTrue();
+          expect(deserialized.sfntFile).toBeTrue();
           expect(deserialized.bbox).toEqual([1, 1, 1, 1]);
           expect(deserialized.fontMatrix).toEqual([1, 1, 1, 1, 1, 1]);
           expect(deserialized.fallbackName).toEqual("string");

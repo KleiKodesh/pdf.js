@@ -255,6 +255,8 @@ class WorkerRenderTask {
  * @property {number} [verbosity] - Logging level from {@link VerbosityLevel}.
  * @property {boolean} [enableHWA] - Allow hardware acceleration.
  * @property {boolean} [enableWebGPU] - Initialize WebGPU.
+ * @property {string|null} [pdfiumGlyphsWasmUrl] - Absolute URL of the folder
+ *   holding pdfium_glyph.wasm; text is then drawn with PDFium's glyphs.
  */
 
 /**
@@ -267,6 +269,8 @@ class RendererWorker {
   #enableHWA;
 
   #enableWebGPU;
+
+  #pdfiumGlyphsWasmUrl;
 
   #messageHandler = null;
 
@@ -304,10 +308,12 @@ class RendererWorker {
     verbosity = getVerbosityLevel(),
     enableHWA = false,
     enableWebGPU = false,
+    pdfiumGlyphsWasmUrl = null,
   } = {}) {
     this.verbosity = verbosity;
     this.#enableHWA = enableHWA;
     this.#enableWebGPU = enableWebGPU;
+    this.#pdfiumGlyphsWasmUrl = pdfiumGlyphsWasmUrl;
 
     if (port) {
       this.#initializeFromPort(port);
@@ -378,6 +384,7 @@ class RendererWorker {
       verbosity: this.verbosity,
       enableHWA: this.#enableHWA,
       enableWebGPU: this.#enableWebGPU,
+      pdfiumGlyphsWasmUrl: this.#pdfiumGlyphsWasmUrl,
     });
 
     const pendingMessages = this.#pendingMessages;
@@ -566,6 +573,8 @@ class RendererWorker {
    * @param {number} [params.verbosity] - Logging level.
    * @param {boolean} [params.enableHWA] - Allow hardware acceleration.
    * @param {boolean} [params.enableWebGPU] - Initialize WebGPU.
+   * @param {string|null} [params.pdfiumGlyphsWasmUrl] - See
+   *   {@link RendererWorkerParameters}.
    * @returns {RendererWorker}
    */
   static create({ ports = [], ...params } = {}) {

@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Builds pdfium_glyph.wasm (PDFium's glyph rasteriser over FreeType) from source.
+# Needs emcc (emsdk) on PATH, curl, tar. Run by .github/workflows/kh_dist_release.yml
+# and pdfium_glyph_wasm.yml; output lands next to this script.
+#
+# FreeType: PDFium's pin (DEPS freetype_revision) at the PDFium commit below, with
+# PDFium's own FreeType configuration (third_party/freetype/include) and the
+# FreeType sources PDFium builds (third_party/BUILD.gn, source_set "fx_freetype").
+set -euo pipefail
+
+PDFIUM_COMMIT=5eeb6e4bd09f3bc1823edf9e27b3ef61bfb31025
+FREETYPE_COMMIT=bc3f61f410d19c9acd274f0068c292046fce0cb1
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+WORK="${PDFIUM_GLYPH_WORK:-$(mktemp -d)}"
+mkdir -p "$WORK/freetype" "$WORK/inc/freetype-custom-config"
+
+pdfium_file() { # $1 = path in the PDFium repo, $2 = destination
+  curl -fsSL "https://pdfium.googlesource.com/pdfium/+/$PDFIUM_COMMIT/$1?format=TEXT" | base64 -d > "$2"
+}
+
+# The FreeType pin must match the PDFium commit's DEPS.
+pdfium_file DEPS "$WORK/DEPS"
+grep -q "'freetype_revision': '$FREETYPE_COMMIT'" "$WORK/DEPS" || {
+  echo "FreeType pin differs from PDFium $PDFIUM_COMMIT DEPS:" >&2
+  grep -n "freetype_revision" "$WORK/DEPS" >&2
+  exit 1
+}
+pdfium_file third_party/freetype/include/freetype-custom-config/ftoption.h "$WORK/inc/freetype-custom-config/ftoption.h"
+pdfium_file third_party/freetype/include/freetype-custom-config/ftmodule.h "$WORK/inc/freetype-custom-config/ftmodule.h"
+pdfium_file third_party/freetype/include/pstables.h "$WORK/inc/pstables.h"
+
+curl -fsSL "https://chromium.googlesource.com/chromium/src/third_party/freetype2/+archive/$FREETYPE_COMMIT.tar.gz" \
+  | tar -xz -C "$WORK/freetype"
+
+F="$WORK/freetype/src"
+SRCS=""
+for s in base/ftbase.c base/ftbitmap.c base/ftdebug.c base/ftfstype.c base/ftglyph.c \
+         base/ftinit.c base/ftmm.c base/ftsystem.c cff/cff.c cid/type1cid.c psaux/psaux.c \
+         pshinter/pshinter.c psnames/psmodule.c raster/raster.c sfnt/sfnt.c smooth/smooth.c \
+         truetype/truetype.c type1/type1.c base/fttype1.c; do
+  SRCS="$SRCS $F/$s"
+done
+
+EXPORTS="_pg_init,_pg_res,_pg_face_new,_pg_face_done,_pg_char_index,_pg_run_begin,_pg_run_add,_pg_run_finish,_pg_path,_pg_path_buf,_malloc,_free"
+
+emcc -O2 -DFT2_BUILD_LIBRARY \
+  '-DFT_CONFIG_MODULES_H="freetype-custom-config/ftmodule.h"' \
+  '-DFT_CONFIG_OPTIONS_H="freetype-custom-config/ftoption.h"' \
+  -I"$WORK/inc" -I"$WORK/freetype/include" \
+  $SRCS "$HERE/pdfium_glyph.c" \
+  -o "$HERE/pdfium_glyph.wasm" \
+  --no-entry -sSTANDALONE_WASM=1 -sFILESYSTEM=0 \
+  -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=2MB -sSTACK_SIZE=256KB \
+  -sEXPORTED_FUNCTIONS="$EXPORTS"
+
+ls -l "$HERE/pdfium_glyph.wasm"
+echo "gzip: $(gzip -9c "$HERE/pdfium_glyph.wasm" | wc -c) bytes"
+sha256sum "$HERE/pdfium_glyph.wasm"

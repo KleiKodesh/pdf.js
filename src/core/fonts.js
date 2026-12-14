@@ -106,6 +106,7 @@ const EXPORT_DATA_PROPERTIES = [
   "loadedName",
   "missingFile",
   "remeasure",
+  "sfntFile",
   "systemFontInfo",
   "vertical",
 ];
@@ -1263,6 +1264,8 @@ class Font {
           // Repair the TrueType file. It is can be damaged in the point of
           // view of the sanitizer
           data = this.checkAndRepair(name, file, properties);
+          // The PDF's own font program is an sfnt (PDFium: CFX_Face::IsTtOt).
+          this.sfntFile = true;
 
           adjustWidths(properties);
 

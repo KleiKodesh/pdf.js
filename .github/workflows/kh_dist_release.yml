@@ -28,6 +28,16 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
+      - name: Set up emsdk 7.0.5
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install 7.0.5
+          "$RUNNER_TEMP/emsdk/emsdk" activate 7.0.5
+      - name: Build pdfium_glyph.wasm (PDFium glyph rasteriser, FreeType)
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          emcc --version | head -1
+          bash external/pdfium_glyph/build.sh
       - name: Build pdfjs-dist
         run: npx gulp dist
       - name: Pack
@@ -41,7 +51,8 @@ jobs:
           echo "Version: $VERSION  commit: $SHORT"
           ls -l pdfjs-dist.tgz
           sha512sum pdfjs-dist.tgz
-          tar -tzf pdfjs-dist.tgz | grep -E "build/pdf(\.worker|\.sandbox)?\.min\.mjs|web/pdf_viewer\.(mjs|css)$"
+          tar -tzf pdfjs-dist.tgz | grep -E "build/pdf(\.worker|\.sandbox)?\.min\.mjs|web/pdf_viewer\.(mjs|css)$|wasm/pdfium_glyph\.wasm"
+          tar -tzf pdfjs-dist.tgz | grep -q "wasm/pdfium_glyph.wasm" || { echo "pdfium_glyph.wasm missing from the package"; exit 1; }
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}

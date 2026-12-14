@@ -212,6 +212,9 @@ const RENDERING_CANCELLED_TIMEOUT = 100; // ms
  *   rendering. The default value is `true`.
  * @property {boolean} [enableWebGPU] - Enables WebGPU rendering.
  *   The default value is `true`.
+ * @property {boolean} [usePdfiumGlyphs] - Draw text with PDFium's glyph
+ *   rasteriser (pdfium_glyph.wasm from `wasmUrl`). Needs `wasmUrl`; not in
+ *   Node.js. The default value is `true`.
  * @property {object} [pagesMapper] - The pages mapper that will be used to map
  *   page ids and page numbers. It's used when the page order is changed or some
  *   pages are removed, cloned, etc.
@@ -299,6 +302,15 @@ function getDocument(src = {}) {
       : DOMBinaryDataFactory);
   const enableHWA = src.enableHWA !== false;
   const enableWebGPU = src.enableWebGPU !== false;
+  let pdfiumGlyphsWasmUrl = null;
+  if (src.usePdfiumGlyphs !== false && wasmUrl && !isNodeJS) {
+    try {
+      pdfiumGlyphsWasmUrl = new URL(wasmUrl, globalThis.document?.baseURI).href;
+    } catch (ex) {
+      // eslint-disable-next-line no-console
+      console.error(`PDFium glyphs: invalid wasmUrl "${wasmUrl}".`, ex);
+    }
+  }
   if (enableWebGPU) {
     initGPU(); // Initialize without delaying document loading.
   }
@@ -376,6 +388,7 @@ function getDocument(src = {}) {
       verbosity,
       enableHWA,
       enableWebGPU,
+      pdfiumGlyphsWasmUrl,
       ports: GlobalWorkerOptions.rendererPorts,
     });
     // Document loading does not wait for renderer startup.
@@ -423,6 +436,7 @@ function getDocument(src = {}) {
     styleElement,
     rendererWorker: task._rendererWorker,
     enableWebGPU,
+    pdfiumGlyphsWasmUrl,
     loadingParams: {
       disableAutoFetch,
       enableXfa,
@@ -2551,6 +2565,7 @@ class WorkerTransport {
       ownerDocument: params.ownerDocument,
       styleElement: params.styleElement,
     });
+    this.fontLoader.enablePdfiumGlyphs(params.pdfiumGlyphsWasmUrl);
     this.rendererWorker = params.rendererWorker;
     this.loadingParams = params.loadingParams;
     this._params = params;
