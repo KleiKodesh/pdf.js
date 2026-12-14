@@ -1,0 +1,89 @@
+[
+  {
+    "name": "subst-p1",
+    "pdf": "subst_fonts.pdf",
+    "boxes": "boxes.json",
+    "page": 0,
+    "scale": 2
+  },
+  {
+    "name": "subst-p2-vertical",
+    "pdf": "subst_fonts.pdf",
+    "boxes": "boxes.json",
+    "page": 1,
+    "scale": 2
+  },
+  {
+    "name": "subst-p1-dpr3",
+    "pdf": "subst_fonts.pdf",
+    "boxes": "boxes.json",
+    "page": 0,
+    "scale": 1,
+    "dpr": 3
+  },
+  {
+    "name": "cases",
+    "pdf": "render_cases.pdf",
+    "boxes": "cases_boxes.json",
+    "page": 0,
+    "scale": 2
+  },
+  {
+    "name": "cases-dpr2",
+    "pdf": "render_cases.pdf",
+    "boxes": "cases_boxes.json",
+    "page": 0,
+    "scale": 1,
+    "dpr": 2
+  },
+  {
+    "name": "cases-dpr3",
+    "pdf": "render_cases.pdf",
+    "boxes": "cases_boxes.json",
+    "page": 0,
+    "scale": 1,
+    "dpr": 3
+  },
+  {
+    "name": "cases-rot90",
+    "pdf": "render_cases.pdf",
+    "boxes": "cases_boxes.json",
+    "page": 0,
+    "scale": 2,
+    "rotation": 90
+  },
+  {
+    "name": "cases-rot270-dpr2",
+    "pdf": "render_cases.pdf",
+    "boxes": "cases_boxes.json",
+    "page": 0,
+    "scale": 1,
+    "dpr": 2,
+    "rotation": 270
+  },
+  {
+    "name": "cases-print",
+    "pdf": "render_cases.pdf",
+    "boxes": "cases_boxes.json",
+    "page": 0,
+    "scale": 2.0833333333333335,
+    "intent": "print"
+  },
+  {
+    "name": "subst-print",
+    "pdf": "subst_fonts.pdf",
+    "boxes": "boxes.json",
+    "page": 0,
+    "scale": 2.0833333333333335,
+    "intent": "print"
+  },
+  {
+    "name": "cases-thumbnail",
+    "pdf": "render_cases.pdf",
+    "boxes": "cases_boxes.json",
+    "page": 0,
+    "scale": 0.25,
+    "dpr": 2,
+    "tol": 2
+  }
+]

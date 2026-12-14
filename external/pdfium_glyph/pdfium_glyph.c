@@ -807,6 +807,64 @@ EXPORT int pg_glyph_width(Face* f, int glyph_index) {
   return (int)((rec->glyph->metrics.horiAdvance * 1000.0 + upem / 2) / upem);
 }
 
+/* CPDF_CIDFont::GlyphFromCharCode (cpdf_cidfont.cpp L657-765) for a CID
+ * font without a program, after its `unicode` is known (worked out in JS by
+ * src/core/pdfium_subst.js makePdfiumCidUnicodes; 0 = none). Returns the
+ * glyph index in `f`, -1 = none, or -3 when the face has no Unicode charmap
+ * (the charmap loop at L748-760 is not ported: every built-in face has one). */
+EXPORT int pg_cid_glyph(Face* f, uint32_t unicode, uint32_t charcode,
+                        int courier_std) {
+  FT_Face rec = f->face;
+  if (unicode == 0) {
+    if (!courier_std) {
+      return charcode ? (int)charcode : -1;
+    }
+    /* adobe_courier_std_ (L692-735). */
+    charcode += 31;
+    int ms_unicode = use_tt_charmap_unicode(rec);
+    int mac_roman = !ms_unicode && use_tt_charmap(rec, 1, 0);
+    int base_encoding = ms_unicode ? kWinAnsi : mac_roman ? kMacRoman
+                                                          : kStandard;
+    /* GetAdobeCharName with no char names (cpdf_font.cpp L512-534). */
+    const char* name =
+        charcode < 256 ? predefined_char_name(base_encoding, (int)charcode)
+                       : NULL;
+    if (!name) {
+      return charcode ? (int)charcode : -1;
+    }
+    uint16_t name_unicode = (uint16_t)unicode_from_adobe_name(name);
+    if (!name_unicode) {
+      return charcode ? (int)charcode : -1;
+    }
+    if (base_encoding == kStandard) {
+      return (int)FT_Get_Char_Index(rec, name_unicode);
+    }
+    int index;
+    if (base_encoding == kWinAnsi) {
+      index = (int)FT_Get_Char_Index(rec, name_unicode);
+    } else {
+      /* CharCodeFromUnicodeForEncoding(kAppleRoman) = the MacRoman code. */
+      uint32_t maccode = pdf_find_code(kMacRomanEncoding, name_unicode);
+      index = maccode ? (int)FT_Get_Char_Index(rec, maccode)
+                      : (int)FT_Get_Name_Index(rec, name);
+    }
+    if (index == 0 || index == 0xffff) {
+      return charcode ? (int)charcode : -1;
+    }
+    return index;
+  }
+  if (!select_unicode(rec) && rec->num_charmaps) {
+    return -3;
+  }
+  if (rec->num_charmaps) {
+    /* GetGlyphIndex (L620-642): the built-in faces have no GSUB table, so
+     * vertical writing changes nothing. */
+    int index = (int)FT_Get_Char_Index(rec, unicode);
+    return index != 0 ? index : -1;
+  }
+  return (int)unicode;
+}
+
 /* ---- One DrawNormalText call (= one pdf.js showText) ---------------------
  * Glyph bitmaps are rendered into `arena` as they are added; pg_run_finish
  * composites them like DrawNormalText into one ARGB bitmap. */

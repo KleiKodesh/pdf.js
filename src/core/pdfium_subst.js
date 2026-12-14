@@ -48,6 +48,7 @@
 
 import { Dict, Name } from "./primitives.js";
 import { BaseStream } from "./base_stream.js";
+import { bytesToString } from "../shared/util.js";
 
 // pdfium::kFontStyle* (core/fxge/fx_font.h).
 const FIXED_PITCH = 1 << 0;
@@ -347,7 +348,14 @@ function adjustBaseFontForStyle(baseFont, style) {
  * font files): the built-in face (index into pdfium_glyph.c's kBuiltinFonts)
  * and its CFX_SubstFont fields.
  */
-function findSubstFace(name, isTrueType, flags, weight, italicAngle) {
+function findSubstFace(
+  name,
+  isTrueType,
+  flags,
+  weight,
+  italicAngle,
+  cjk = false
+) {
   if (weight === 0) {
     weight = 400;
   }
@@ -438,10 +446,13 @@ function findSubstFace(name, isTrueType, flags, weight, italicAngle) {
   // From here on `font_info_` is set but finds nothing: no installed font
   // matches (MatchInstalledFonts is empty, MapFont / GetFont return null).
   // GetCharset(kDefANSI, base_font, flags).
-  const symbolCharset = !!(flags & SYMBOLIC) && baseFont === null;
+  // GetCharset: a CJK code page gives its charset, never kSymbol.
+  const symbolCharset = !cjk && !!(flags & SYMBOLIC) && baseFont === null;
   if (baseFont === null) {
-    // `match` is empty and the charset is not CJK.
-    if (family === "MyriadPro") {
+    if (cjk) {
+      // weight_cjk_ is unused (generic faces are never emboldened); the
+      // CJK skew is set at the end; `weight = old_weight` follows MapFont.
+    } else if (family === "MyriadPro") {
       // CheckSupportThirdPartFont.
       pitchFamily &= ~PITCH_ROMAN;
     } else {
@@ -468,7 +479,76 @@ function findSubstFace(name, isTrueType, flags, weight, italicAngle) {
       italicAngle
     );
   }
-  return useInternalSubst(baseFont, oldWeight, italicAngle, pitchFamily);
+  const subst = useInternalSubst(baseFont, oldWeight, italicAngle, pitchFamily);
+  if (cjk && baseFont === null) {
+    // SetSubstCJK / SetItalicCJK (L629-636): a CID font's skew is then
+    // CFX_SubstFont::GetSkewCJK = GetSkewFromAngle(italic_cjk_ ? -15 : 0)
+    // (cfx_substfont.h GetEffectiveSkew), not the italic angle.
+    subst.italic = nStyle & ITALIC ? -15 : 0;
+  }
+  return subst;
+}
+
+// CPDF_Font::LoadFontDescriptor (cpdf_font.cpp L122-167), the fields the
+// substitute needs.
+function loadFontDescriptor(desc) {
+  let flags = integerFor(desc, "Flags", NON_SYMBOLIC);
+  let italicAngle = 0,
+    stemV = 0,
+    fontWeight = null;
+  let existItalicAngle = false,
+    existStemV = false,
+    validFontWeight = false;
+  let angle = 0;
+  if (desc.has("ItalicAngle")) {
+    angle = integerFor(desc, "ItalicAngle");
+    existItalicAngle = true;
+  }
+  if (angle < 0) {
+    flags |= ITALIC;
+    italicAngle = angle;
+  }
+  if (desc.has("StemV")) {
+    stemV = integerFor(desc, "StemV");
+    existStemV = true;
+  }
+  if (desc.has("FontWeight")) {
+    const w = integerFor(desc, "FontWeight");
+    validFontWeight = w > 0;
+    if (validFontWeight) {
+      fontWeight = w;
+    }
+  }
+  if (
+    existItalicAngle &&
+    desc.has("Ascent") &&
+    desc.has("CapHeight") &&
+    desc.has("Descent") &&
+    (existStemV || validFontWeight)
+  ) {
+    flags |= USE_EXTERN_ATTR;
+  }
+  return { flags, italicAngle, stemV, fontWeight };
+}
+
+function hasFontFile(desc) {
+  return ["FontFile", "FontFile2", "FontFile3"].some(
+    key => desc?.get(key) instanceof BaseStream
+  );
+}
+
+// CPDF_Font::ShouldApplyGlyphSpacingHeuristic (cpdf_font.cpp L240-264) for a
+// font without a program, minus the per-character checks: the base font
+// name is not a standard one and the substitute is not a built-in generic
+// (multiple-master) font. CFX_SubstFont::IsActualFontLoaded is false for
+// every built-in substitute: UseInternalSubst sets no family for a standard
+// face, and "Chrome Symbol" / "Chrome Dingbats" never start a font name that
+// is not itself standard.
+function glyphSpacingHeuristic(baseFontName, subst, hasFontWidths, vertical) {
+  return (
+    !(vertical || !hasFontWidths || subst.mm) &&
+    standardFontIndex(asciiLower(baseFontName)) === null
+  );
 }
 
 const CHINESE_FONT_NAMES = [
@@ -558,39 +638,7 @@ function getPdfiumSubstInfo(dict, xref, toUnicode) {
 
   // LoadCommon -> LoadFontDescriptor.
   if (desc) {
-    flags = integerFor(desc, "Flags", NON_SYMBOLIC);
-    let existItalicAngle = false,
-      existStemV = false,
-      validFontWeight = false;
-    let angle = 0;
-    if (desc.has("ItalicAngle")) {
-      angle = integerFor(desc, "ItalicAngle");
-      existItalicAngle = true;
-    }
-    if (angle < 0) {
-      flags |= ITALIC;
-      italicAngle = angle;
-    }
-    if (desc.has("StemV")) {
-      stemV = integerFor(desc, "StemV");
-      existStemV = true;
-    }
-    if (desc.has("FontWeight")) {
-      const w = integerFor(desc, "FontWeight");
-      validFontWeight = w > 0;
-      if (validFontWeight) {
-        fontWeight = w;
-      }
-    }
-    if (
-      existItalicAngle &&
-      desc.has("Ascent") &&
-      desc.has("CapHeight") &&
-      desc.has("Descent") &&
-      (existStemV || validFontWeight)
-    ) {
-      flags |= USE_EXTERN_ATTR;
-    }
+    ({ flags, italicAngle, stemV, fontWeight } = loadFontDescriptor(desc));
   }
 
   // LoadCharWidths.
@@ -737,7 +785,274 @@ function getPdfiumSubstInfo(dict, xref, toUnicode) {
     toUni,
     widths: charWidth,
     useFontWidth,
+    adjust: glyphSpacingHeuristic(baseFontName, subst, !useFontWidth, false),
+    // ShouldApplyGlyphSpacingHeuristic looks at the drawn face: the fallback
+    // (the standard Helvetica) is never a generic one.
+    adjustFallback: glyphSpacingHeuristic(
+      baseFontName,
+      { mm: 0 },
+      !useFontWidth,
+      false
+    ),
   });
 }
 
-export { getPdfiumSubstInfo };
+// CPDF_CMap's predefined CMaps (cpdf_cmap.cpp kPredefinedCMaps, L37-170):
+// name (without "-H" / "-V") -> [CIDSet, CIDCoding].
+const CIDSet = { Unknown: 0, GB1: 1, CNS1: 2, Japan1: 3, Korea1: 4, UCS: 5 };
+const Coding = { Unknown: 0, GB: 1, BIG5: 2, JIS: 3, KOREA: 4, UCS2: 5,
+  CID: 6, UTF16: 7 }; // prettier-ignore
+const PREDEFINED_CMAPS = new Map([
+  ...["GB-EUC", "GBpc-EUC", "GBK-EUC", "GBKp-EUC", "GBK2K-EUC", "GBK2K"].map(
+    n => [n, [CIDSet.GB1, Coding.GB]]
+  ),
+  ["UniGB-UCS2", [CIDSet.GB1, Coding.UCS2]],
+  ["UniGB-UTF16", [CIDSet.GB1, Coding.UTF16]],
+  ...["B5pc", "HKscs-B5", "ETen-B5", "ETenms-B5"].map(n => [
+    n,
+    [CIDSet.CNS1, Coding.BIG5],
+  ]),
+  ["UniCNS-UCS2", [CIDSet.CNS1, Coding.UCS2]],
+  ["UniCNS-UTF16", [CIDSet.CNS1, Coding.UTF16]],
+  ...["83pv-RKSJ", "90ms-RKSJ", "90msp-RKSJ", "90pv-RKSJ", "Add-RKSJ", "EUC",
+    "H", "V", "Ext-RKSJ"].map(n => [n, [CIDSet.Japan1, Coding.JIS]]), // prettier-ignore
+  ["UniJIS-UCS2", [CIDSet.Japan1, Coding.UCS2]],
+  ["UniJIS-UCS2-HW", [CIDSet.Japan1, Coding.UCS2]],
+  ["UniJIS-UTF16", [CIDSet.Japan1, Coding.UTF16]],
+  ...["KSC-EUC", "KSCms-UHC", "KSCms-UHC-HW", "KSCpc-EUC"].map(n => [
+    n,
+    [CIDSet.Korea1, Coding.KOREA],
+  ]),
+  ["UniKS-UCS2", [CIDSet.Korea1, Coding.UCS2]],
+  ["UniKS-UTF16", [CIDSet.Korea1, Coding.UTF16]],
+]);
+
+// Predefined CMaps PDFium has no embedded map for at 5eeb6e4b (the
+// core/fpdfapi/cmaps/<set>/ listings).
+const NO_EMBEDDED_CMAP = new Set([
+  "UniGB-UTF16-H",
+  "UniGB-UTF16-V",
+  "UniCNS-UTF16-V",
+  "UniJIS-UTF16-H",
+  "UniJIS-UTF16-V",
+  "UniKS-UTF16-V",
+  "83pv-RKSJ-V",
+  "90pv-RKSJ-V",
+  "KSCpc-EUC-V",
+]);
+
+// CPDF_CMapParser::CharsetFromOrdering (cpdf_cmapparser.cpp L211-221).
+function charsetFromOrdering(ordering) {
+  const i = ["GB1", "CNS1", "Japan1", "Korea1", "UCS"].indexOf(ordering);
+  return i < 0 ? CIDSet.Unknown : i + 1;
+}
+
+const CID_ORDERINGS = ["", "GB1", "CNS1", "Japan1", "Korea1", "UCS"];
+
+/**
+ * Not ported: the Japan1 CIDTransform table (cpdf_cidfont.cpp
+ * kJapan1VerticalCIDs, GetCIDTransform; CPDF_Font::GetCharPosList
+ * L470-489), which turns some Japan1 CIDs of a font without a program; and
+ * a CIDToGIDMap stream on such a font (GlyphFromCharCode L766-776).
+ *
+ * A Type0 font whose CIDFont has no embedded program, the way CPDF_CIDFont
+ * loads it (cpdf_cidfont.cpp CPDF_CIDFont::Load L418-542, LoadSubstFace
+ * L845-852; CFX_FontMapper::FindSubstFace with the font's code page).
+ * @param {Dict} dict - The Type0 font dictionary.
+ * @param {XRef} xref
+ * @returns {object|null} null when PDFium would not substitute the font;
+ *   else `{ json, charset, coding, cmapLoaded, cidSystemOrdering }`: `json`
+ *   is the display layer's `pdfiumSubst`, the rest is what
+ *   `makePdfiumCidUnicodes` needs.
+ */
+function getPdfiumCidSubstInfo(dict, xref) {
+  if (byteStringFor(dict, "Subtype") !== "Type0") {
+    return null;
+  }
+  const fonts = dict.get("DescendantFonts");
+  if (!Array.isArray(fonts) || fonts.length !== 1) {
+    return null;
+  }
+  const cidDict = xref.fetchIfRef(fonts[0]);
+  if (!(cidDict instanceof Dict)) {
+    return null;
+  }
+  let desc = cidDict.get("FontDescriptor");
+  if (!(desc instanceof Dict)) {
+    desc = null;
+  }
+  if (hasFontFile(desc)) {
+    return null; // Embedded.
+  }
+  const baseFontName = byteStringFor(cidDict, "BaseFont");
+  const encoding = dict.get("Encoding");
+  let charset = CIDSet.Unknown,
+    identityCids = false,
+    coding = Coding.Unknown,
+    cmapLoaded = false,
+    vertical = false;
+  if (encoding instanceof Name) {
+    const name = encoding.name;
+    vertical = name.at(-1) === "V";
+    if (name === "Identity-H" || name === "Identity-V") {
+      coding = Coding.CID;
+      cmapLoaded = true;
+    } else {
+      // GetPredefinedCMap: the name without its last two characters.
+      const entry = PREDEFINED_CMAPS.get(
+        name.length > 2 ? name.slice(0, -2) : name
+      );
+      if (entry) {
+        [charset, coding] = entry;
+        // `loaded_` only when FindEmbeddedCMap finds PDFium's map
+        // (cpdf_cmap.cpp L294-301); without it CIDFromCharCode is the code.
+        cmapLoaded = !NO_EMBEDDED_CMAP.has(name);
+      }
+      identityCids = !cmapLoaded;
+    }
+  } else if (encoding instanceof BaseStream) {
+    // CPDF_CMapParser: /Ordering of the CMap's own CIDSystemInfo; vertical
+    // from /WMode (pdf.js's CMap tells it). `loaded_` stays false.
+    encoding.reset();
+    const text = bytesToString(encoding.getBytes());
+    encoding.reset();
+    const ordering = /\/Ordering\s*\(([^)]*)\)/.exec(text);
+    if (ordering) {
+      charset = charsetFromOrdering(ordering[1]);
+    }
+    vertical = /\/WMode\s+1\b/.test(text);
+  } else {
+    return null; // CPDF_CIDFont::Load fails.
+  }
+  const isTrueType = byteStringFor(cidDict, "Subtype") !== "CIDFontType0";
+  let flags = 0,
+    italicAngle = 0,
+    stemV = 0;
+  if (desc) {
+    ({ flags, italicAngle, stemV } = loadFontDescriptor(desc));
+  }
+  if (charset === CIDSet.Unknown) {
+    const info = cidDict.get("CIDSystemInfo");
+    if (info instanceof Dict) {
+      charset = charsetFromOrdering(byteStringFor(info, "Ordering"));
+    }
+  }
+  // LoadSubstFace: weight = StemV * 5 (FX_SAFE_INT32, default 400 on
+  // overflow), code page kCharsetCodePages[charset].
+  let weight = stemV * 5;
+  if (weight > 0x7fffffff || weight < -0x80000000) {
+    weight = 400;
+  }
+  const subst = findSubstFace(
+    baseFontName,
+    isTrueType,
+    flags,
+    weight,
+    italicAngle,
+    charset >= CIDSet.GB1 && charset <= CIDSet.Korea1
+  );
+  const courierStd = [
+    "CourierStd",
+    "CourierStd-Bold",
+    "CourierStd-BoldOblique",
+    "CourierStd-Oblique",
+  ].includes(baseFontName);
+  return {
+    json: JSON.stringify({
+      cid: true,
+      face: subst.face,
+      mm: subst.mm,
+      weight: subst.weight,
+      italic: subst.italic,
+      flags,
+      courierStd,
+      adjust: glyphSpacingHeuristic(baseFontName, subst, true, vertical),
+      // The fallback face (the standard Helvetica) is never generic.
+      adjustFallback: glyphSpacingHeuristic(
+        baseFontName,
+        { mm: 0 },
+        true,
+        vertical
+      ),
+    }),
+    charset,
+    identityCids,
+    coding,
+    cmapLoaded,
+    ordering: CID_ORDERINGS[charset],
+  };
+}
+
+/**
+ * The two characters CPDF_CIDFont needs for a character code, as
+ * `[glyphUnicode, fallbackUnicode]`:
+ *  - glyphUnicode: GlyphFromCharCode's `unicode` for a font without a
+ *    program (cpdf_cidfont.cpp L662-690, L739-746): the CID's character in
+ *    the charset's CID-to-Unicode map, else GetUnicodeFromCharCode
+ *    (L313-357, non-Windows), else the ToUnicode map's first character;
+ *    0 = none (the glyph is then the character code itself).
+ *  - fallbackUnicode: FallbackGlyphFromCharcode's character (cpdf_font.cpp
+ *    L549-562): UnicodeFromCharCode (L304-311) or the code itself.
+ * @param {object} info - getPdfiumCidSubstInfo's result.
+ * @param {CMap} cMap - The font's CMap (CIDFromCharCode).
+ * @param {ToUnicodeMap|null} toUnicode - The ToUnicode stream's map.
+ * @param {CMap|null} cid2Unicode - The charset's CID-to-Unicode map
+ *   (Adobe-<ordering>-UCS2), null for charsets without one.
+ */
+function makePdfiumCidUnicodes(info, cMap, toUnicode, cid2Unicode) {
+  const { charset, coding, cmapLoaded, identityCids } = info;
+  const isIdentity = coding === Coding.CID || identityCids;
+  // CPDF_CID2UnicodeMap::UnicodeFromCID; IsLoaded() is false for kUCS.
+  const mapLoaded = !!cid2Unicode;
+  const fromCid = cid => {
+    const s = cid2Unicode.lookup(cid);
+    return typeof s === "string" && s.length >= 2
+      ? (s.charCodeAt(0) << 8) | s.charCodeAt(1)
+      : 0;
+  };
+  const cidFromCharCode = code => {
+    if (isIdentity) {
+      return code & 0xffff;
+    }
+    const cid = cMap.lookup(code);
+    return typeof cid === "number" ? cid & 0xffff : 0;
+  };
+  const unicodeFromToUnicode = code => {
+    const s = toUnicode?.get(code);
+    return typeof s === "string" && s.length ? s.codePointAt(0) : 0;
+  };
+  // GetUnicodeFromCharCode (L313-357), non-Windows.
+  const getUnicodeFromCharCode = code => {
+    switch (coding) {
+      case Coding.UCS2:
+      case Coding.UTF16:
+        return code;
+      case Coding.CID:
+        return mapLoaded ? fromCid(code & 0xffff) : 0;
+    }
+    if (mapLoaded && cmapLoaded) {
+      return fromCid(cidFromCharCode(code));
+    }
+    // EmbeddedUnicodeFromCharcode: only predefined CMaps have an embedded
+    // map, and those are loaded (above).
+    return 0;
+  };
+  return code => {
+    const cid = cidFromCharCode(code);
+    let unicode = cid && mapLoaded ? fromCid(cid) : 0;
+    unicode ||= getUnicodeFromCharCode(code);
+    unicode ||= unicodeFromToUnicode(code);
+    if (unicode && charset === CIDSet.Japan1) {
+      if (unicode === 0x5c) {
+        unicode = 0x2f;
+      } else if (unicode === 0xa5) {
+        unicode = 0x5c;
+      }
+    }
+    const fallback =
+      unicodeFromToUnicode(code) || getUnicodeFromCharCode(code) || code;
+    return [unicode, fallback];
+  };
+}
+
+export { getPdfiumCidSubstInfo, getPdfiumSubstInfo, makePdfiumCidUnicodes };

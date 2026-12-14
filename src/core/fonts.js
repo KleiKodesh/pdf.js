@@ -3869,6 +3869,11 @@ class Font {
       isRotated,
       this.#isUnicodeVisual(charcode)
     );
+    if (this.pdfiumCidUnicodes) {
+      // A CID font PDFium substitutes: [code, glyph and fallback characters]
+      // (src/core/pdfium_subst.js makePdfiumCidUnicodes).
+      glyph.pdfiumCid = [charcode, ...this.pdfiumCidUnicodes(charcode)];
+    }
     this.#glyphCache.set(charcode, glyph);
     return glyph;
   }

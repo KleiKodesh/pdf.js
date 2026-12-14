@@ -51,6 +51,11 @@ import {
   ZapfDingbatsEncoding,
 } from "./encodings.js";
 import {
+  getPdfiumCidSubstInfo,
+  getPdfiumSubstInfo,
+  makePdfiumCidUnicodes,
+} from "./pdfium_subst.js";
+import {
   getSerifFonts,
   getStandardFontName,
   getStdFontMap,
@@ -84,7 +89,6 @@ import { compilePatternInfo } from "./obj_bin_transform_core.js";
 import { getFontSubstitution } from "./font_substitutions.js";
 import { getGlyphsUnicode } from "./glyphlist.js";
 import { getMetrics } from "./metrics.js";
-import { getPdfiumSubstInfo } from "./pdfium_subst.js";
 import { getUnicodeForGlyph } from "./unicode.js";
 import { Hellbox } from "./hellbox.js";
 import { MurmurHash3_64 } from "../shared/murmurhash3.js";
@@ -4871,7 +4875,7 @@ class PartialEvaluator {
           );
         }
         const font = new Font(baseFontName, null, newProperties, this.options);
-        this.#setPdfiumSubst(font, dict);
+        await this._setPdfiumSubst(font, dict);
         await Hellbox.generate(this, font);
         return font;
       }
@@ -5104,21 +5108,82 @@ class PartialEvaluator {
         font.systemFontInfo = substitution;
       }
     }
-    if (!composite) {
-      this.#setPdfiumSubst(font, dict);
+    if (composite) {
+      await this._setPdfiumCidSubst(font, baseDict, properties.cMap);
+    } else {
+      await this._setPdfiumSubst(font, dict);
     }
     await Hellbox.generate(this, font);
     return font;
   }
 
+  // CPDF_Font::LoadUnicodeMap: the font's ToUnicode stream (read again from
+  // its start), else null.
+  async _readToUnicodeStream(dict) {
+    const stream = dict.get("ToUnicode");
+    if (!(stream instanceof BaseStream)) {
+      return null;
+    }
+    try {
+      stream.reset();
+      return await this.readToUnicode(stream);
+    } catch (ex) {
+      warn(`PDFium substitution: ToUnicode not read: "${ex}".`);
+      return null;
+    }
+  }
+
+  // A Type0 font whose CIDFont has no program: PDFium's substitute, with the
+  // characters its glyphs are picked by (CPDF_CIDFont::GlyphFromCharCode).
+  async _setPdfiumCidSubst(font, type0Dict, cMap) {
+    try {
+      const substInfo = getPdfiumCidSubstInfo(type0Dict, this.xref);
+      if (!substInfo) {
+        return;
+      }
+      // CPDF_Font::LoadUnicodeMap: the ToUnicode stream only.
+      const toUnicode = await this._readToUnicodeStream(type0Dict);
+      // CPDF_FontGlobals::GetCID2UnicodeMap: the CJK charsets' maps. PDFium
+      // embeds Adobe's <ordering>-UCS2 tables; pdf.js has the same Adobe
+      // data as its built-in Adobe-<ordering>-UCS2 CMaps.
+      let cid2Unicode = null;
+      if (["GB1", "CNS1", "Japan1", "Korea1"].includes(substInfo.ordering)) {
+        try {
+          cid2Unicode = await CMapFactory.create({
+            encoding: Name.get(`Adobe-${substInfo.ordering}-UCS2`),
+            fetchBuiltInCMap: this._fetchBuiltInCMapBound,
+            useCMap: null,
+          });
+        } catch (ex) {
+          warn(
+            `PDFium substitution of "${font.name}": no ` +
+              `Adobe-${substInfo.ordering}-UCS2 map: "${ex}".`
+          );
+        }
+      }
+      font.pdfiumCidUnicodes = makePdfiumCidUnicodes(
+        substInfo,
+        cMap,
+        toUnicode,
+        cid2Unicode
+      );
+      font.pdfiumSubst = substInfo.json;
+    } catch (ex) {
+      warn(`PDFium substitution data of "${font.name}": "${ex}".`);
+    }
+  }
+
   // What PDFium needs to draw a simple font without a program (the display
   // layer's PDFium glyph rasteriser uses it instead of `font.data`).
-  #setPdfiumSubst(font, dict) {
+  async _setPdfiumSubst(font, dict) {
     if (font.isType3Font) {
       return;
     }
     try {
-      const substInfo = getPdfiumSubstInfo(dict, this.xref, font.toUnicode);
+      // CPDF_Font::LoadUnicodeMap: the ToUnicode stream only (pdf.js's
+      // `font.toUnicode` falls back to the encoding).
+      const toUnicode = await this._readToUnicodeStream(dict);
+      const substInfo = getPdfiumSubstInfo(dict, this.xref, toUnicode);
       if (substInfo) {
         font.pdfiumSubst = substInfo;
       }

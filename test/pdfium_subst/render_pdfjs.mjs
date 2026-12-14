@@ -1,13 +1,15 @@
-// Renders subst_fonts.pdf with this pdf.js build (build/generic) in headless
-// Chrome, PDFium glyphs on (the default with a wasmUrl). Prints the page
-// console; exits non-zero on any "PDFium glyphs:" error.
-// Usage: node render_pdfjs.mjs GENERIC_DIR TEST_DIR SCALE OUT.png
+// Renders the pages of the jobs file with this pdf.js build (build/generic)
+// in headless Chrome, PDFium glyphs on (the default with a wasmUrl). Prints
+// the page console; exits non-zero on any "PDFium glyphs:" error.
+// Usage: node render_pdfjs.mjs GENERIC_DIR TEST_DIR JOBS.json
+//   Writes TEST_DIR/<name>.pdfjs.png per job (see render_pdfium.py).
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import puppeteer from "puppeteer";
 
-const [genericDir, testDir, scale, out] = process.argv.slice(2);
+const [genericDir, testDir, jobsPath] = process.argv.slice(2);
+const jobs = JSON.parse(fs.readFileSync(jobsPath, "utf8"));
 const here = path.dirname(new URL(import.meta.url).pathname);
 const TYPES = {
   ".html": "text/html",
@@ -60,13 +62,22 @@ page.on("pageerror", err => {
 });
 await page.goto(`${base}/harness.html`);
 await page.waitForFunction("window.harnessReady === true");
-const dataUrl = await page.evaluate(
-  (url, s) => window.renderPdf(url, s),
-  `${base}/subst_fonts.pdf`,
-  Number(scale)
-);
-fs.writeFileSync(out, Buffer.from(dataUrl.split(",")[1], "base64"));
-console.log(`pdf.js render -> ${out}`);
+for (const job of jobs) {
+  const dataUrl = await page.evaluate(
+    (url, options) => window.renderPdf(url, options),
+    `${base}/${job.pdf}`,
+    {
+      page: job.page,
+      scale: job.scale,
+      dpr: job.dpr ?? 1,
+      rotation: job.rotation ?? 0,
+      intent: job.intent ?? "display",
+    }
+  );
+  const out = path.join(testDir, `${job.name}.pdfjs.png`);
+  fs.writeFileSync(out, Buffer.from(dataUrl.split(",")[1], "base64"));
+  console.log(`pdf.js render ${job.name} -> ${out}`);
+}
 await browser.close();
 server.close();
 if (errors.length) {

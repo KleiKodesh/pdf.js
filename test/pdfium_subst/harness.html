@@ -1,28 +1,53 @@
-<!DOCTYPE html>
+<!doctype html>
 <html>
-<head><meta charset="utf-8"><title>PDFium substitute fonts test</title></head>
-<body>
-<script type="module">
-  import * as pdfjsLib from "/generic/build/pdf.mjs";
-  pdfjsLib.GlobalWorkerOptions.workerSrc = "/generic/build/pdf.worker.mjs";
-  window.renderPdf = async (url, scale) => {
-    const doc = await pdfjsLib.getDocument({
-      url,
-      wasmUrl: "/generic/web/wasm/",
-      standardFontDataUrl: "/generic/web/standard_fonts/",
-      cMapUrl: "/generic/web/cmaps/",
-    }).promise;
-    const page = await doc.getPage(1);
-    const viewport = page.getViewport({ scale });
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.round(viewport.width);
-    canvas.height = Math.round(viewport.height);
-    document.body.append(canvas);
-    await page.render({ canvasContext: canvas.getContext("2d"), viewport })
-      .promise;
-    return canvas.toDataURL("image/png");
-  };
-  window.harnessReady = true;
-</script>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <title>PDFium glyphs test</title>
+  </head>
+  <body>
+    <script type="module">
+      import * as pdfjsLib from "/generic/build/pdf.mjs";
+      pdfjsLib.GlobalWorkerOptions.workerSrc = "/generic/build/pdf.worker.mjs";
+      const docs = new Map();
+      // One render the way the viewer makes it: a page view (intent "display",
+      // `dpr` as the viewer's OutputScale transform), a thumbnail (the same at
+      // thumbnail size) or a print page (intent "print").
+      window.renderPdf = async (url, { page = 0, scale, dpr = 1, rotation = 0, intent = "display" }) => {
+        let doc = docs.get(url);
+        if (!doc) {
+          doc = await pdfjsLib.getDocument({
+            url,
+            wasmUrl: "/generic/web/wasm/",
+            standardFontDataUrl: "/generic/web/standard_fonts/",
+            cMapUrl: "/generic/web/cmaps/",
+          }).promise;
+          docs.set(url, doc);
+        }
+        const pdfPage = await doc.getPage(page + 1);
+        const viewport = pdfPage.getViewport({ scale, rotation });
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.ceil(viewport.width * dpr);
+        canvas.height = Math.ceil(viewport.height * dpr);
+        document.body.append(canvas);
+        const ctx = canvas.getContext("2d");
+        if (intent === "print") {
+          // PDFPrintService.renderPage: a white page, intent "print".
+          ctx.save();
+          ctx.fillStyle = "white";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.restore();
+        }
+        await pdfPage.render({
+          canvasContext: ctx,
+          viewport,
+          transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null,
+          intent,
+        }).promise;
+        const dataUrl = canvas.toDataURL("image/png");
+        canvas.remove();
+        return dataUrl;
+      };
+      window.harnessReady = true;
+    </script>
+  </body>
 </html>

@@ -70,6 +70,7 @@ describe("obj_bin_transform", function () {
       fallbackName: "string",
       generatedFontName: "string",
       loadedName: "string",
+      pdfiumSubst: "string",
       data: new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
       uselessProp: "something",
     };
@@ -124,7 +125,7 @@ describe("obj_bin_transform", function () {
         it("must roundtrip correctly for FontInfo", function () {
           let sizeEstimate = 61; // fixed offset until the strings
           const { encoder } = InfoUtils;
-          sizeEstimate += 4 + 3 * (4 + encoder.encode("string").length);
+          sizeEstimate += 4 + 4 * (4 + encoder.encode("string").length);
           sizeEstimate += 4 + 4; // cssFontInfo and systemFontInfo
           sizeEstimate += 4 + fontInfo.data.length;
           const buffer = compileFontInfo(fontInfo);
@@ -146,6 +147,7 @@ describe("obj_bin_transform", function () {
           expect(deserialized.fallbackName).toEqual("string");
           expect(deserialized.generatedFontName).toEqual("string");
           expect(deserialized.loadedName).toEqual("string");
+          expect(deserialized.pdfiumSubst).toEqual("string");
           expect(Array.from(deserialized.data)).toEqual([
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
           ]);

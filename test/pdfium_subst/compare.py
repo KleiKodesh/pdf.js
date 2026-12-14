@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""Compares the ink of each text line (boxes.json) in the pdf.js and PDFium
-renders: total ink, ink bounding box and ink centroid.
+"""Compares the ink of each box (a text line or case cell, from a boxes JSON
+file) in the pdf.js and PDFium renders of one page: total ink, ink bounding
+box and ink centroid.
 
-Usage: compare.py pdfjs.png pdfium.png boxes.json SCALE
+Usage: compare.py pdfjs.png pdfium.png boxes.json PAGE_INDEX SCALE ROTATION [TOL]
+  SCALE = device pixels per PDF unit; ROTATION = 0 / 90 / 180 / 270 (the
+  render's rotation, clockwise); TOL multiplies the position / extent limits
+  (thumbnail-size renders).
 """
 
 import json
@@ -33,20 +37,39 @@ def stats(a):
     return total, (cx, cy), bbox
 
 
+def to_pixels(x, y, width, height, scale, rotation):
+    u, v = x, height - y  # unrotated, y down
+    if rotation == 90:
+        u, v = height - v, u
+    elif rotation == 180:
+        u, v = width - u, height - v
+    elif rotation == 270:
+        u, v = v, width - u
+    return u * scale, v * scale
+
+
 def main():
     pdfjs, ref = ink(sys.argv[1]), ink(sys.argv[2])
     with open(sys.argv[3]) as f:
-        spec = json.load(f)
-    scale = float(sys.argv[4])
+        spec = json.load(f)["pages"][int(sys.argv[4])]
+    scale, rotation = float(sys.argv[5]), int(sys.argv[6])
+    tol = float(sys.argv[7]) if len(sys.argv) > 7 else 1.0
     if pdfjs.shape != ref.shape:
         print("image sizes differ:", pdfjs.shape, ref.shape)
         sys.exit(1)
-    height = spec["page"][1]
+    width, height = spec["page"]
     failures = 0
-    print(f"{'font':48} {'ink ratio':>9} {'dx':>6} {'dy':>6} {'bbox diff':>10}  result")
+    print(f"{'box':48} {'ink ratio':>9} {'dx':>6} {'dy':>6} {'bbox diff':>10}  result")
     for box in spec["boxes"]:
-        x0, x1 = int(box["x0"] * scale), int(box["x1"] * scale)
-        y0, y1 = int((height - box["y1"]) * scale), int((height - box["y0"]) * scale)
+        corners = [
+            to_pixels(x, y, width, height, scale, rotation)
+            for x in (box["x0"], box["x1"])
+            for y in (box["y0"], box["y1"])
+        ]
+        x0 = max(0, int(min(c[0] for c in corners)))
+        x1 = int(max(c[0] for c in corners))
+        y0 = max(0, int(min(c[1] for c in corners)))
+        y1 = int(max(c[1] for c in corners))
         a, b = pdfjs[y0:y1, x0:x1], ref[y0:y1, x0:x1]
         ta, ca, ba = stats(a)
         tb, cb, bb = stats(b)
@@ -64,9 +87,9 @@ def main():
         if tb > 0 and ta > 0:
             if not INK_RATIO[0] <= ratio <= INK_RATIO[1]:
                 problems.append("ink")
-            if abs(dx) > MAX_SHIFT or abs(dy) > MAX_SHIFT:
+            if abs(dx) > MAX_SHIFT * tol or abs(dy) > MAX_SHIFT * tol:
                 problems.append("position")
-            if edge > MAX_EDGE:
+            if edge > MAX_EDGE * tol:
                 problems.append("extent")
         result = "ok" if not problems else "FAIL " + ", ".join(problems)
         failures += bool(problems)
@@ -75,9 +98,9 @@ def main():
     print(f"whole page: mean |diff| {whole.mean():.3f}, pixels differing > 64: "
           f"{int((whole > 64).sum())}")
     if failures:
-        print(f"{failures} line(s) failed")
+        print(f"{failures} box(es) failed")
         sys.exit(1)
-    print("all lines match")
+    print("all boxes match")
 
 
 if __name__ == "__main__":

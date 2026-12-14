@@ -2696,7 +2696,8 @@ class CanvasGraphics {
     y,
     patternFillTransform,
     patternStrokeTransform,
-    pdfiumCode = undefined
+    pdfiumCode = undefined,
+    pdfiumWidth = 0
   ) {
     const ctx = this.ctx;
     const current = this.current;
@@ -2721,7 +2722,7 @@ class CanvasGraphics {
       if (!handle) {
         return; // The font failed to load; logged by FontLoader.
       }
-      path = rasterizer.charPath(handle, character, pdfiumCode);
+      path = rasterizer.charPath(handle, character, pdfiumCode, pdfiumWidth);
     } else if (
       (font.disableFontFace ||
         isAddToPathSet ||
@@ -2848,7 +2849,9 @@ class CanvasGraphics {
    * outline (CFX_RenderDevice::DrawNormalText -> DrawTextPath). Everything
    * else (stroke, clip, patterns) goes through paintChar's outline path.
    * `m` = ctx.getTransform() when the caller has it, else null. `code` =
-   * the PDF character code (the glyph of a font PDFium substitutes).
+   * the PDF character code, or a CID font's Glyph.pdfiumCid, and
+   * `pdfWidth` the glyph's PDF width (the glyph of a font PDFium
+   * substitutes: PdfiumGlyphRasterizer#resolve).
    */
   #paintPdfiumChar(
     opIdx,
@@ -2856,6 +2859,7 @@ class CanvasGraphics {
     m,
     character,
     code,
+    pdfWidth,
     x,
     y,
     measure,
@@ -2879,6 +2883,7 @@ class CanvasGraphics {
           handle,
           character,
           code,
+          pdfWidth,
           a,
           b,
           -m.c * em,
@@ -2909,7 +2914,8 @@ class CanvasGraphics {
       y,
       patternFillTransform,
       patternStrokeTransform,
-      code
+      code,
+      pdfWidth
     );
   }
 
@@ -3255,7 +3261,8 @@ class CanvasGraphics {
             pdfiumRun,
             m,
             character,
-            glyph.originalCharCode,
+            glyph.pdfiumCid ?? glyph.originalCharCode,
+            glyph.width,
             scaledX,
             scaledY,
             measure,
@@ -3269,6 +3276,7 @@ class CanvasGraphics {
               m,
               accent.fontChar,
               undefined,
+              0,
               scaledX + (fontSize * accent.offset.x) / fontSizeScale,
               scaledY - (fontSize * accent.offset.y) / fontSizeScale,
               null,
