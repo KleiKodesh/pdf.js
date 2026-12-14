@@ -57,6 +57,10 @@ fi
 # (e.g. --profiling-funcs for function names in CPU profiles).
 OPT="${PG_OPT:--O2}"
 if [ -n "${PG_VARIANT:-}" ]; then
+  if [ -n "$DEFS" ]; then
+    echo "PG_VARIANT cannot be combined with PG_REFERENCE_GLYPH_STORE" >&2
+    exit 1
+  fi
   OUT="$HERE/pdfium_glyph_${PG_VARIANT}.wasm"
 fi
 

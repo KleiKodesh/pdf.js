@@ -27,6 +27,8 @@ jobs:
       - name: Build
         run: |
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          # Every variant uses one work folder instead of a new temporary one.
+          export PDFIUM_GLYPH_WORK="$RUNNER_TEMP/pg_work"
           PG_REFERENCE_GLYPH_STORE=1 bash external/pdfium_glyph/build.sh
           bash external/pdfium_glyph/build.sh
           PG_VARIANT=profiling PG_EXTRA_FLAGS=--profiling-funcs bash external/pdfium_glyph/build.sh
