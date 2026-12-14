@@ -797,6 +797,20 @@ EXPORT int pg_glyph_map(Face* f, Face* fallback, int flags, int base_encoding,
  * CFX_Face::LoadGlyph(scale = false) then GetGlyphTTWidth. */
 EXPORT int pg_glyph_width(Face* f, int glyph_index) {
   FT_Face rec = f->face;
+  if (f->flag_mm) {
+    /* PDFium reads char widths while parsing the page
+     * (CPDF_TextObject::CalcPositionData), before its first glyph render
+     * moves the shared generic face's design coordinates
+     * (CFX_Face::AdjustVariationParams); a freshly loaded face is at the
+     * axis defaults. Reset them so the width does not depend on what was
+     * rendered last (or on glyph store hits). */
+    FT_MM_Var* var;
+    if (!FT_Get_MM_Var(rec, &var)) {
+      FT_Long coords[2] = {var->axis[0].def / 65536, var->axis[1].def / 65536};
+      FT_Set_MM_Design_Coordinates(rec, 2, coords);
+      FT_Done_MM_Var(lib, var);
+    }
+  }
   if (FT_Load_Glyph(rec, glyph_index,
                     FT_LOAD_IGNORE_GLOBAL_ADVANCE_WIDTH | FT_LOAD_NO_SCALE)) {
     return 0;
