@@ -324,9 +324,10 @@ class WorkerMessageHandler {
     }
 
     function setupDoc(data) {
-      // These run in promise callbacks: a document destroyed while it loads (a closed or switched
-      // tab) is expected teardown, so they stop quietly - a throw here was an uncaught
-      // "Worker was terminated" in the console (onFailure already returned the same way).
+      // These run in promise callbacks: a document destroyed while it loads
+      // (a closed or switched tab) is expected teardown, so they stop
+      // quietly - a throw here was an uncaught "Worker was terminated" in the
+      // console (onFailure already returned the same way).
       function onSuccess(doc) {
         if (terminated) {
           return;

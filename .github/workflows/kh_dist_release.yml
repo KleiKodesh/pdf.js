@@ -58,7 +58,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.pack.outputs.tag }}
         run: |
-          gh release create "$TAG" pdfjs-dist.tgz --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --title "$TAG" \
-            --notes "pdfjs-dist built from $GITHUB_SHA (gulp dist)."
+          # The tag names the commit, so a run on another ref (e.g. a branch dispatch)
+          # of the same commit already made this release: replace its asset instead.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            TAG_SHA=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" "refs/tags/$TAG" "refs/tags/$TAG^{}" | sort -k2 | tail -1 | cut -f1)
+            if [ -n "$TAG_SHA" ] && [ "$TAG_SHA" != "$GITHUB_SHA" ]; then
+              echo "Release $TAG exists for $TAG_SHA, not $GITHUB_SHA"; exit 1
+            fi
+            echo "Release $TAG already exists for this commit: replacing its asset."
+            gh release upload "$TAG" pdfjs-dist.tgz --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" pdfjs-dist.tgz --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --title "$TAG" \
+              --notes "pdfjs-dist built from $GITHUB_SHA (gulp dist)."
+          fi
           echo "Asset: https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/pdfjs-dist.tgz"

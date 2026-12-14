@@ -1300,7 +1300,10 @@ class PDFFindController {
    */
   async selectMatch(pageIndex, occurrence) {
     const external = this.#external;
-    if (!(await this.ensurePageMatches(pageIndex)) || this.#external !== external) {
+    if (
+      !(await this.ensurePageMatches(pageIndex)) ||
+      this.#external !== external
+    ) {
       return;
     }
     const count = this._pageMatches[pageIndex]?.length ?? 0;
