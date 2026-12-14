@@ -1,14 +1,17 @@
 // Renders the pages of the jobs file with this pdf.js build (build/generic)
 // in headless Chrome, PDFium glyphs on (the default with a wasmUrl). Prints
 // the page console; exits non-zero on any "PDFium glyphs:" error.
-// Usage: node render_pdfjs.mjs GENERIC_DIR TEST_DIR JOBS.json
-//   Writes TEST_DIR/<name>.pdfjs.png per job (see render_pdfium.py).
+// Usage: node render_pdfjs.mjs GENERIC_DIR TEST_DIR JOBS.json [WASM_DIR TAG]
+//   Writes TEST_DIR/<name>.pdfjs.png per job (see render_pdfium.py); with
+//   WASM_DIR (a folder of GENERIC_DIR/web, default "wasm") and TAG, writes
+//   TEST_DIR/<name>.pdfjs-<TAG>.png.
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import puppeteer from "puppeteer";
 
-const [genericDir, testDir, jobsPath] = process.argv.slice(2);
+const [genericDir, testDir, jobsPath, wasmDir = "wasm", tag = ""] =
+  process.argv.slice(2);
 const jobs = JSON.parse(fs.readFileSync(jobsPath, "utf8"));
 const here = path.dirname(new URL(import.meta.url).pathname);
 const TYPES = {
@@ -24,7 +27,7 @@ const server = http.createServer((req, res) => {
   let file;
   if (url.startsWith("/generic/")) {
     file = path.join(genericDir, url.slice(9));
-  } else if (url === "/harness.html") {
+  } else if (url.startsWith("/harness.html")) {
     file = path.join(here, "harness.html");
   } else {
     file = path.join(testDir, url.slice(1));
@@ -60,7 +63,7 @@ page.on("pageerror", err => {
   console.log(`[page exception] ${err.message}`);
   errors.push(err.message);
 });
-await page.goto(`${base}/harness.html`);
+await page.goto(`${base}/harness.html?wasm=${wasmDir}`);
 await page.waitForFunction("window.harnessReady === true");
 for (const job of jobs) {
   const dataUrl = await page.evaluate(
@@ -74,7 +77,10 @@ for (const job of jobs) {
       intent: job.intent ?? "display",
     }
   );
-  const out = path.join(testDir, `${job.name}.pdfjs.png`);
+  const out = path.join(
+    testDir,
+    tag ? `${job.name}.pdfjs-${tag}.png` : `${job.name}.pdfjs.png`
+  );
   fs.writeFileSync(out, Buffer.from(dataUrl.split(",")[1], "base64"));
   console.log(`pdf.js render ${job.name} -> ${out}`);
 }

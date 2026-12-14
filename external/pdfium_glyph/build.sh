@@ -78,15 +78,15 @@ for s in base/ftbase.c base/ftbitmap.c base/ftdebug.c base/ftfstype.c base/ftgly
   SRCS="$SRCS $F/$s"
 done
 
-EXPORTS="_pg_init,_pg_res,_pg_face_new,_pg_face_done,_pg_char_index,_pg_run_begin,_pg_set_color,_pg_run_add,_pg_run_finish,_pg_path,_pg_path_buf,_pg_subst_face,_pg_glyph_map,_pg_glyph_width,_pg_cid_glyph,_malloc,_free"
+EXPORTS="_pg_init,_pg_res,_pg_face_new,_pg_face_done,_pg_char_index,_pg_run_begin,_pg_set_color,_pg_run_add,_pg_run_finish,_pg_path,_pg_path_buf,_pg_subst_face,_pg_glyph_map,_pg_glyph_width,_pg_cid_glyph,_pg_store_clear,_pg_store_bytes,_malloc,_free"
 
-# PG_REFERENCE_GLYPH_STORE=1 builds the never-shipped measurement variant with a
-# glyph bitmap store (pdfium_glyph_store_reference.wasm).
+# PG_NO_GLYPH_STORE=1 builds the never-shipped measurement variant without the
+# glyph bitmap store (pdfium_glyph_nostore.wasm): speed and pixel comparisons.
 OUT="$HERE/pdfium_glyph.wasm"
 DEFS=""
-if [ "${PG_REFERENCE_GLYPH_STORE:-}" = "1" ]; then
-  OUT="$HERE/pdfium_glyph_store_reference.wasm"
-  DEFS="-DPG_REFERENCE_GLYPH_STORE"
+if [ "${PG_NO_GLYPH_STORE:-}" = "1" ]; then
+  OUT="$HERE/pdfium_glyph_nostore.wasm"
+  DEFS="-DPG_NO_GLYPH_STORE"
 fi
 # Measurement variants (never shipped): PG_VARIANT names the output
 # (pdfium_glyph_<variant>.wasm), PG_OPT replaces -O2, PG_EXTRA_FLAGS is added
@@ -94,7 +94,7 @@ fi
 OPT="${PG_OPT:--O2}"
 if [ -n "${PG_VARIANT:-}" ]; then
   if [ -n "$DEFS" ]; then
-    echo "PG_VARIANT cannot be combined with PG_REFERENCE_GLYPH_STORE" >&2
+    echo "PG_VARIANT cannot be combined with PG_NO_GLYPH_STORE" >&2
     exit 1
   fi
   OUT="$HERE/pdfium_glyph_${PG_VARIANT}.wasm"

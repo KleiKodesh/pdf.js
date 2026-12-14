@@ -17,7 +17,7 @@
         if (!doc) {
           doc = await pdfjsLib.getDocument({
             url,
-            wasmUrl: "/generic/web/wasm/",
+            wasmUrl: `/generic/web/${new URLSearchParams(location.search).get("wasm") ?? "wasm"}/`,
             standardFontDataUrl: "/generic/web/standard_fonts/",
             cMapUrl: "/generic/web/cmaps/",
           }).promise;

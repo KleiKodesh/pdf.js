@@ -32,8 +32,9 @@
  * drawn with PDFium's built-in fonts and CFX_SubstFont rules, as PDFium does
  * when its system font info finds no installed font.
  *
- * Not ported (they do not apply): CFX_GlyphCache (no glyph store: every glyph
- * is rendered on each draw), Skia / native text / printer branches, system
+ * CFX_GlyphCache: a glyph bitmap store emptied after each page render (see
+ * pg_store_clear; PG_NO_GLYPH_STORE builds without it, for measurements).
+ * Not ported (they do not apply): Skia / native text / printer branches, system
  * font lookup (a page has no access to installed font files).
  */
 #include <ft2build.h>
@@ -123,7 +124,7 @@ EXPORT Face* pg_face_new(uint8_t* data, int len, int tt_ot) {
   return f;
 }
 
-#ifdef PG_REFERENCE_GLYPH_STORE
+#ifndef PG_NO_GLYPH_STORE
 static void store_drop_face(const Face* f);
 #endif
 
@@ -131,7 +132,7 @@ EXPORT void pg_face_done(Face* f) {
   if (!f) {
     return;
   }
-#ifdef PG_REFERENCE_GLYPH_STORE
+#ifndef PG_NO_GLYPH_STORE
   store_drop_face(f);
 #endif
   if (f->owned) {
@@ -875,7 +876,7 @@ typedef struct {
   int pitch;
   int x_subpixel;
   size_t offset;     /* into arena */
-  const uint8_t* ext; /* reference build only: bitmap held by the store */
+  const uint8_t* ext; /* bitmap held by the glyph store, else NULL */
   uint8_t r, g, b, a; /* fill colour of the DrawNormalText call */
 } Glyph;
 
@@ -935,19 +936,44 @@ static int reserve(void** buf, size_t* cap, size_t need) {
  * DrawNormalText origin rules. (a, b, c, d) = PDFium's char2device matrix:
  * x' = a x + c y, y' = b x + d y, glyph space y up, device y up.
  * Returns 0 when drawn (or empty), < 0 on a FreeType error. */
-#ifdef PG_REFERENCE_GLYPH_STORE
-/* REFERENCE MEASUREMENT BUILD ONLY (pdfium_glyph_store_reference.wasm, never
- * shipped): a glyph bitmap store in the spirit of PDFium's CFX_GlyphCache
- * (key: glyph index + matrix), kept until the face is freed. */
+#ifndef PG_NO_GLYPH_STORE
+/* The glyph bitmap store, PDFium's CFX_GlyphCache (core/fxge/cfx_glyphcache.cpp
+ * at 5eeb6e4b): CFX_GlyphCache::LoadGlyphBitmap (L144-197) looks a bitmap up
+ * by face (one cache per CFX_Face), UniqueKeyGen (L63-98: the char2device
+ * matrix a, b, c, d each saturated_cast<int>(x * 10000), dest_width,
+ * anti-alias mode, and for a substitute font its weight, italic angle and
+ * vertical flag) and the glyph index (LookUpGlyphBitmap L213-240, which also
+ * keeps a failed render as nullptr). Here a substitute's weight and angle are
+ * fields of its own Face, so the Face pointer covers them; the anti-alias mode
+ * is always LCD; vertical is not used. The bitmap does not depend on the
+ * glyph's position (DrawNormalText places it), so a hit is drawn at the new
+ * origin. Unlike PDFium's per-face cache, which lives as long as the font,
+ * this store is emptied at the end of every page render (pg_store_clear,
+ * called by PdfiumGlyphRasterizer.endPage) so memory stays bounded. */
 typedef struct StoreEntry {
   const Face* face;
   int gid, ia, ib, ic, id, dw;
+  int error; /* render_glyph's error: PDFium keeps the nullptr bitmap */
   int left, top, width, rows, pitch;
-  uint8_t* bits;
+  uint8_t* bits; /* NULL: nothing to draw */
   struct StoreEntry* next;
 } StoreEntry;
-#define STORE_BUCKETS 65536
+#define STORE_BUCKETS 4096
 static StoreEntry* store[STORE_BUCKETS];
+static size_t store_bytes;
+/* pdfium::saturated_cast<int>(float): truncation, NaN -> 0, clamped. */
+static int saturated_int(float v) {
+  if (!(v == v)) {
+    return 0;
+  }
+  if (v >= 2147483647.0f) {
+    return INT32_MAX;
+  }
+  if (v <= -2147483648.0f) {
+    return INT32_MIN;
+  }
+  return (int)v;
+}
 static unsigned store_hash(const Face* f, int gid, int ia, int ib, int ic,
                            int id) {
   unsigned h = (unsigned)(uintptr_t)f * 2654435761u;
@@ -958,6 +984,14 @@ static unsigned store_hash(const Face* f, int gid, int ia, int ib, int ic,
   h = h * 31 + (unsigned)id;
   return h & (STORE_BUCKETS - 1);
 }
+static void store_free_entry(StoreEntry* e) {
+  if (e->bits) {
+    store_bytes -= (size_t)e->pitch * e->rows;
+    free(e->bits);
+  }
+  store_bytes -= sizeof(StoreEntry);
+  free(e);
+}
 static void store_drop_face(const Face* f) {
   for (int i = 0; i < STORE_BUCKETS; i++) {
     StoreEntry** pp = &store[i];
@@ -965,8 +999,7 @@ static void store_drop_face(const Face* f) {
       StoreEntry* e = *pp;
       if (e->face == f) {
         *pp = e->next;
-        free(e->bits);
-        free(e);
+        store_free_entry(e);
       } else {
         pp = &e->next;
       }
@@ -974,6 +1007,31 @@ static void store_drop_face(const Face* f) {
   }
 }
 #endif
+
+/* Empties the glyph store (end of a page render). Pending glyphs of a run
+ * may point into it: call it only after pg_run_finish. */
+EXPORT void pg_store_clear(void) {
+#ifndef PG_NO_GLYPH_STORE
+  for (int i = 0; i < STORE_BUCKETS; i++) {
+    StoreEntry* e = store[i];
+    while (e) {
+      StoreEntry* next = e->next;
+      store_free_entry(e);
+      e = next;
+    }
+    store[i] = NULL;
+  }
+#endif
+}
+
+/* Bytes held by the glyph store (measurements). */
+EXPORT int pg_store_bytes(void) {
+#ifndef PG_NO_GLYPH_STORE
+  return (int)store_bytes;
+#else
+  return 0;
+#endif
+}
 
 static int render_glyph(Face* f, int glyph_index, float a, float b, float c,
                         float d, float device_x, float device_y,
@@ -985,9 +1043,9 @@ static int render_glyph(Face* f, int glyph_index, float a, float b, float c,
 EXPORT int pg_run_add(Face* f, int glyph_index, float a, float b, float c,
                       float d, float device_x, float device_y,
                       int dest_width) {
-#ifdef PG_REFERENCE_GLYPH_STORE
-  int ia = (int)lroundf(a * 10000), ib = (int)lroundf(b * 10000),
-      ic = (int)lroundf(c * 10000), id = (int)lroundf(d * 10000);
+#ifndef PG_NO_GLYPH_STORE
+  int ia = saturated_int(a * 10000), ib = saturated_int(b * 10000),
+      ic = saturated_int(c * 10000), id = saturated_int(d * 10000);
   unsigned h = store_hash(f, glyph_index, ia, ib, ic, id);
   StoreEntry* e = store[h];
   while (e && !(e->face == f && e->gid == glyph_index && e->ia == ia &&
@@ -999,13 +1057,16 @@ EXPORT int pg_run_add(Face* f, int glyph_index, float a, float b, float c,
     int before = nglyphs;
     int r = render_glyph(f, glyph_index, a, b, c, d, device_x, device_y,
                          dest_width);
-    if (r < 0) {
-      return r;
+    if (r == -5) {
+      return r; /* out of memory: not a property of the glyph */
     }
+    int flush = r < 0 ? r : arena_len > ARENA_FLUSH_BYTES;
     e = calloc(1, sizeof(StoreEntry));
     if (!e) {
-      return -5;
+      return flush; /* not stored; the glyph is drawn all the same */
     }
+    store_bytes += sizeof(StoreEntry);
+    e->error = r < 0 ? r : 0;
     e->face = f;
     e->gid = glyph_index;
     e->ia = ia;
@@ -1018,9 +1079,11 @@ EXPORT int pg_run_add(Face* f, int glyph_index, float a, float b, float c,
       size_t n = (size_t)g->pitch * g->rows;
       e->bits = malloc(n);
       if (!e->bits) {
+        store_bytes -= sizeof(StoreEntry);
         free(e);
-        return -5;
+        return flush;
       }
+      store_bytes += n;
       memcpy(e->bits, arena + g->offset, n);
       e->left = g->left;
       e->top = g->top;
@@ -1030,7 +1093,10 @@ EXPORT int pg_run_add(Face* f, int glyph_index, float a, float b, float c,
     }
     e->next = store[h];
     store[h] = e;
-    return 0;
+    return flush;
+  }
+  if (e->error) {
+    return e->error;
   }
   if (!e->bits) {
     return 0;

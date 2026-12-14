@@ -5,7 +5,8 @@ name: PDFium glyphs - substitute fonts vs PDFium
 # Type0 fonts PDFium substitutes); make_cases.py: rotated, skewed, stroked,
 # clipped, pattern-filled, transparent, Type3 and large text, standard and
 # embedded fonts. jobs.json: page views, HiDPI 2-3, rotated pages, print and
-# thumbnail renders.
+# thumbnail renders. The shipped build (with the glyph store) must render
+# pixel-identically to a build without it.
 on:
   workflow_dispatch:
   push:
@@ -44,7 +45,9 @@ jobs:
       - name: Build pdfium_glyph.wasm
         run: |
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          export PDFIUM_GLYPH_WORK="$RUNNER_TEMP/pg_work"
           bash external/pdfium_glyph/build.sh
+          PG_NO_GLYPH_STORE=1 bash external/pdfium_glyph/build.sh
       - name: Build pdf.js (gulp generic)
         run: npx gulp generic
       - name: Python packages and fonts
@@ -63,6 +66,13 @@ jobs:
         run: npx puppeteer browsers install chrome
       - name: Render with pdf.js
         run: node test/pdfium_subst/render_pdfjs.mjs build/generic "$RUNNER_TEMP/subst" test/pdfium_subst/jobs.json
+      - name: Render with pdf.js without the glyph store
+        run: |
+          cp -r build/generic/web/wasm build/generic/web/wasm-nostore
+          cp external/pdfium_glyph/pdfium_glyph_nostore.wasm build/generic/web/wasm-nostore/pdfium_glyph.wasm
+          node test/pdfium_subst/render_pdfjs.mjs build/generic "$RUNNER_TEMP/subst" test/pdfium_subst/jobs.json wasm-nostore nostore
+      - name: Glyph store renders are pixel-identical to no-store renders
+        run: python3 test/pdfium_subst/same_pixels.py "$RUNNER_TEMP/subst" test/pdfium_subst/jobs.json nostore
       - name: Compare
         run: python3 test/pdfium_subst/run_compare.py "$RUNNER_TEMP/subst" test/pdfium_subst/jobs.json
       - name: Upload renders

@@ -17,7 +17,8 @@
 // path (external/pdfium_glyph/pdfium_glyph.c, compiled to pdfium_glyph.wasm)
 // and composited like CFX_RenderDevice::DrawNormalText; outlines for stroked,
 // clipped, pattern-filled and large text come from CFX_Face::LoadGlyphPath.
-// Every glyph is rendered on each draw: there is no glyph store.
+// Glyph bitmaps are kept in a store (PDFium's CFX_GlyphCache) for the length
+// of a page render: see `beginPage` / `endPage`.
 //
 // A font with no embedded program is drawn with PDFium's built-in fonts
 // (compiled into the wasm), chosen by src/core/pdfium_subst.js and mapped per
@@ -437,8 +438,35 @@ class PdfiumGlyphRasterizer {
       : null;
   }
 
+  #activePages = 0;
+
+  /**
+   * A page render starts drawing with this rasterizer (CanvasGraphics, once
+   * per render). The glyph store (CFX_GlyphCache, pdfium_glyph.c) is kept
+   * while any page render that uses it is running.
+   */
+  beginPage() {
+    this.#activePages++;
+  }
+
+  /**
+   * A page render ended (finished or cancelled): when no other render is
+   * running, the glyph store is emptied, so its memory lasts one page.
+   */
+  endPage() {
+    if (this.#activePages > 0 && --this.#activePages === 0) {
+      this.#exports.pg_store_clear();
+    }
+  }
+
+  /** Bytes held by the glyph store (measurements). */
+  get storeBytes() {
+    return this.#exports.pg_store_bytes();
+  }
+
   /** Frees every font (document cleanup); their handles become unusable. */
   clear() {
+    this.#exports.pg_store_clear();
     for (const handle of this.#faces) {
       this.#exports.pg_face_done(handle.face);
       handle.face = 0;

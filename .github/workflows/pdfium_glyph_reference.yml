@@ -1,6 +1,6 @@
 name: PDFium glyph reference build
-# Measurement only, never shipped: builds pdfium_glyph_store_reference.wasm
-# (pdfium_glyph.wasm plus a glyph bitmap store) and pdfium_glyph_<variant>.wasm
+# Measurement only, never shipped: builds pdfium_glyph_nostore.wasm
+# (pdfium_glyph.wasm without the glyph bitmap store) and pdfium_glyph_<variant>.wasm
 # builds with other compiler flags (function names for CPU profiles, -O3, SIMD),
 # and publishes them as release assets of one pre-release.
 on:
@@ -29,7 +29,7 @@ jobs:
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           # Every variant uses one work folder instead of a new temporary one.
           export PDFIUM_GLYPH_WORK="$RUNNER_TEMP/pg_work"
-          PG_REFERENCE_GLYPH_STORE=1 bash external/pdfium_glyph/build.sh
+          PG_NO_GLYPH_STORE=1 bash external/pdfium_glyph/build.sh
           bash external/pdfium_glyph/build.sh
           PG_VARIANT=profiling PG_EXTRA_FLAGS=--profiling-funcs bash external/pdfium_glyph/build.sh
           PG_VARIANT=o3 PG_OPT=-O3 bash external/pdfium_glyph/build.sh
@@ -48,6 +48,6 @@ jobs:
             # shellcheck disable=SC2086
             gh release create "$TAG" $ASSETS \
               --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "$TAG" \
-              --notes "Measurement-only builds (glyph store, compiler-flag variants); not part of pdfjs-dist."
+              --notes "Measurement-only builds (no glyph store, compiler-flag variants); not part of pdfjs-dist."
           fi
           echo "Tag: $TAG"

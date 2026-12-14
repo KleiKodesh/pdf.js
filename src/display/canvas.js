@@ -593,6 +593,10 @@ const NORMAL_CLIP = {};
 const EO_CLIP = {};
 
 class CanvasGraphics {
+  // The PDFium-glyph rasterizers this render draws with (their glyph store
+  // lasts until endDrawing).
+  #pdfiumRasterizers = new Set();
+
   // PDFium-glyph text collected but not drawn yet: { rasterizer, ctx, alpha,
   // op, filter }.
   #pdfiumText = null;
@@ -912,7 +916,17 @@ class CanvasGraphics {
   }
 
   endDrawing() {
-    this.#restoreInitialState();
+    try {
+      // No pending glyph may point into a glyph store being emptied.
+      this.#flushPdfiumText();
+      this.#restoreInitialState();
+    } finally {
+      this.#pdfiumText = null;
+      for (const rasterizer of this.#pdfiumRasterizers) {
+        rasterizer.endPage();
+      }
+      this.#pdfiumRasterizers.clear();
+    }
 
     // Destroy all smask group canvases now that rendering is complete.
     // These cannot be destroyed eagerly because activeSMask is part of
@@ -3085,6 +3099,10 @@ class CanvasGraphics {
           pending.filter !== ctx.filter)
       ) {
         this.#flushPdfiumText();
+      }
+      if (!this.#pdfiumRasterizers.has(rasterizer)) {
+        this.#pdfiumRasterizers.add(rasterizer);
+        rasterizer.beginPage();
       }
       if (rasterizer.setColor(ctx.fillStyle)) {
         if (!this.#pdfiumText) {

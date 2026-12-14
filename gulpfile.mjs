@@ -794,7 +794,7 @@ function createWasmBundle({ includeQuickJS = true } = {}) {
     ["hellbox", ["*.wasm", "hellbox_nowasm_fallback.js", "LICENSE_HELLBOX"]],
     ["jbig2", ["*.wasm", "jbig2_nowasm_fallback.js", "LICENSE_*"]],
     // Built in CI from source (external/pdfium_glyph/build.sh).
-    ["pdfium_glyph", ["*.wasm", "LICENSE_*"]],
+    ["pdfium_glyph", ["pdfium_glyph.wasm", "LICENSE_*"]],
   ];
   if (includeQuickJS) {
     modules.push([
@@ -2846,6 +2846,10 @@ gulp.task("lint-licenses", function (done) {
   // Files with non-standard license headers (different copyright holder,
   // different license, or missing license).
   const NON_STANDARD_HEADER_FILES = new Set([
+    // KleiKodesh's PDFium glyph files (Apache 2.0, KleiKodesh copyright).
+    "src/core/pdfium_subst.js",
+    "src/display/pdfium_glyph.js",
+    "test/pdfium_subst/render_pdfjs.mjs",
     "examples/learning/helloworld.html",
     "examples/learning/helloworld64.html",
     "examples/learning/prevnext.html",
