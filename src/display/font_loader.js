@@ -248,8 +248,9 @@ class FontLoader {
       return;
     }
     // A simple font without an embedded program is drawn with PDFium's
-    // substitute even when pdf.js made a replacement program (Hellbox).
-    const substInfo = font.missingFile && font.pdfiumSubst;
+    // substitute even when pdf.js made a replacement program (Hellbox, which
+    // also clears `missingFile`); only such fonts have `pdfiumSubst`.
+    const substInfo = font.pdfiumSubst;
     if (substInfo) {
       font.pdfiumGlyphs = new PdfiumFontFace(rasterizer, font, substInfo);
       return;

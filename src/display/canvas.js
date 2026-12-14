@@ -3240,7 +3240,11 @@ class CanvasGraphics {
 
       // Only attempt to draw the glyph if it is actually in the embedded font
       // file or if there isn't a font file so the fallback font is shown.
-      if (this.contentVisible && (glyph.isInFont || font.missingFile)) {
+      // A font PDFium substitutes draws every code (its glyph map decides).
+      if (
+        this.contentVisible &&
+        (glyph.isInFont || font.missingFile || font.pdfiumSubst)
+      ) {
         if (pdfiumGlyphs) {
           const m =
             pdfiumRun && !restoreNeeded

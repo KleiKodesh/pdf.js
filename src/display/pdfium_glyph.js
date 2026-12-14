@@ -270,9 +270,9 @@ class PdfiumGlyphRasterizer {
       } else {
         widths[code] = this.#exports.pg_glyph_width(handle.face, glyph);
       }
-      if (widths[code] === 0xffff) {
-        widths[code] = 0;
-      }
+    }
+    if (widths[code] === 0xffff) {
+      widths[code] = 0;
     }
     return widths[code];
   }

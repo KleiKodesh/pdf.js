@@ -603,7 +603,8 @@ function getPdfiumSubstInfo(dict, xref, toUnicode) {
     const start = integerFor(dict, "FirstChar");
     let end = integerFor(dict, "LastChar");
     if (start >= 0 && start <= 255) {
-      if (end === 0 || end >= start + widthArray.length) {
+      // LastChar is read into a size_t: a negative value is huge.
+      if (end <= 0 || end >= start + widthArray.length) {
         end = start + widthArray.length - 1;
       }
       end = Math.min(end, 255);
