@@ -49,7 +49,11 @@ await new Promise(resolve => {
 });
 const base = `http://127.0.0.1:${server.address().port}`;
 
-const browser = await puppeteer.launch({ args: ["--no-sandbox"] });
+// CHROME_ARGS (space-separated): extra flags, e.g. a GPU canvas like the app's.
+const extraArgs = (process.env.CHROME_ARGS || "").split(" ").filter(Boolean);
+const browser = await puppeteer.launch({
+  args: ["--no-sandbox", ...extraArgs],
+});
 const page = await browser.newPage();
 const errors = [];
 page.on("console", msg => {

@@ -27,6 +27,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    env:
+      # A GPU-composited canvas (SwiftShader), as in the app's WebView2 with
+      # d3d11, instead of headless Linux's software canvas.
+      CHROME_ARGS: "--use-angle=swiftshader --enable-unsafe-swiftshader --enable-gpu-rasterization --ignore-gpu-blocklist"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
