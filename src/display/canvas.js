@@ -2695,7 +2695,8 @@ class CanvasGraphics {
     x,
     y,
     patternFillTransform,
-    patternStrokeTransform
+    patternStrokeTransform,
+    pdfiumCode = undefined
   ) {
     const ctx = this.ctx;
     const current = this.current;
@@ -2720,10 +2721,7 @@ class CanvasGraphics {
       if (!handle) {
         return; // The font failed to load; logged by FontLoader.
       }
-      path = rasterizer.glyphPath(
-        handle,
-        rasterizer.glyphIndex(handle, character)
-      );
+      path = rasterizer.charPath(handle, character, pdfiumCode);
     } else if (
       (font.disableFontFace ||
         isAddToPathSet ||
@@ -2849,13 +2847,15 @@ class CanvasGraphics {
    * for TrueType / OpenType programs); larger ones are filled from their
    * outline (CFX_RenderDevice::DrawNormalText -> DrawTextPath). Everything
    * else (stroke, clip, patterns) goes through paintChar's outline path.
-   * `m` = ctx.getTransform() when the caller has it, else null.
+   * `m` = ctx.getTransform() when the caller has it, else null. `code` =
+   * the PDF character code (the glyph of a font PDFium substitutes).
    */
   #paintPdfiumChar(
     opIdx,
     run,
     m,
     character,
+    code,
     x,
     y,
     measure,
@@ -2875,9 +2875,10 @@ class CanvasGraphics {
       const a = m.a * em,
         b = -m.b * em;
       if (Math.abs(a) + Math.abs(b) <= 50) {
-        const flush = rasterizer.addGlyph(
+        const flush = rasterizer.addChar(
           handle,
-          rasterizer.glyphIndex(handle, character),
+          character,
+          code,
           a,
           b,
           -m.c * em,
@@ -2907,7 +2908,8 @@ class CanvasGraphics {
       x,
       y,
       patternFillTransform,
-      patternStrokeTransform
+      patternStrokeTransform,
+      code
     );
   }
 
@@ -3249,6 +3251,7 @@ class CanvasGraphics {
             pdfiumRun,
             m,
             character,
+            glyph.originalCharCode,
             scaledX,
             scaledY,
             measure,
@@ -3261,6 +3264,7 @@ class CanvasGraphics {
               pdfiumRun,
               m,
               accent.fontChar,
+              undefined,
               scaledX + (fontSize * accent.offset.x) / fontSizeScale,
               scaledY - (fontSize * accent.offset.y) / fontSizeScale,
               null,

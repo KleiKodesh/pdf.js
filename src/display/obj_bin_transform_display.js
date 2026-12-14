@@ -229,6 +229,11 @@ class FontInfo {
     return shadow(this, "loadedName", this.#readString(2));
   }
 
+  // PDFium substitution data of a font without a program (JSON), or "".
+  get pdfiumSubst() {
+    return shadow(this, "pdfiumSubst", this.#readString(3));
+  }
+
   #getBufferOffset(index) {
     let offset = FONT_INFO.OFFSET_STRINGS;
     // We need to move past any string-data first, hence the `<=` condition.

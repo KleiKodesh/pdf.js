@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>PDFium substitute fonts test</title></head>
+<body>
+<script type="module">
+  import * as pdfjsLib from "/generic/build/pdf.mjs";
+  pdfjsLib.GlobalWorkerOptions.workerSrc = "/generic/build/pdf.worker.mjs";
+  window.renderPdf = async (url, scale) => {
+    const doc = await pdfjsLib.getDocument({
+      url,
+      wasmUrl: "/generic/web/wasm/",
+      standardFontDataUrl: "/generic/web/standard_fonts/",
+      cMapUrl: "/generic/web/cmaps/",
+    }).promise;
+    const page = await doc.getPage(1);
+    const viewport = page.getViewport({ scale });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    document.body.append(canvas);
+    await page.render({ canvasContext: canvas.getContext("2d"), viewport })
+      .promise;
+    return canvas.toDataURL("image/png");
+  };
+  window.harnessReady = true;
+</script>
+</body>
+</html>

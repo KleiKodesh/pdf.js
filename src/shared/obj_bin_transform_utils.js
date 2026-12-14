@@ -38,7 +38,12 @@ class FONT_INFO {
     "sfntFile",
   ];
 
-  static strings = ["fallbackName", "generatedFontName", "loadedName"];
+  static strings = [
+    "fallbackName",
+    "generatedFontName",
+    "loadedName",
+    "pdfiumSubst",
+  ];
 
   static OFFSET_BBOX = Math.ceil((this.bools.length * 2) / 8);
 

@@ -84,6 +84,7 @@ import { compilePatternInfo } from "./obj_bin_transform_core.js";
 import { getFontSubstitution } from "./font_substitutions.js";
 import { getGlyphsUnicode } from "./glyphlist.js";
 import { getMetrics } from "./metrics.js";
+import { getPdfiumSubstInfo } from "./pdfium_subst.js";
 import { getUnicodeForGlyph } from "./unicode.js";
 import { Hellbox } from "./hellbox.js";
 import { MurmurHash3_64 } from "../shared/murmurhash3.js";
@@ -4870,6 +4871,7 @@ class PartialEvaluator {
           );
         }
         const font = new Font(baseFontName, null, newProperties, this.options);
+        this.#setPdfiumSubst(font, dict);
         await Hellbox.generate(this, font);
         return font;
       }
@@ -5102,8 +5104,27 @@ class PartialEvaluator {
         font.systemFontInfo = substitution;
       }
     }
+    if (!composite) {
+      this.#setPdfiumSubst(font, dict);
+    }
     await Hellbox.generate(this, font);
     return font;
+  }
+
+  // What PDFium needs to draw a simple font without a program (the display
+  // layer's PDFium glyph rasteriser uses it instead of `font.data`).
+  #setPdfiumSubst(font, dict) {
+    if (font.isType3Font) {
+      return;
+    }
+    try {
+      const substInfo = getPdfiumSubstInfo(dict, this.xref, font.toUnicode);
+      if (substInfo) {
+        font.pdfiumSubst = substInfo;
+      }
+    } catch (ex) {
+      warn(`PDFium substitution data of "${font.name}": "${ex}".`);
+    }
   }
 
   static buildFontPaths(font, glyphs, handler, evaluatorOptions) {

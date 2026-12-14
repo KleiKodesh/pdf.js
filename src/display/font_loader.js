@@ -28,22 +28,26 @@ import { serializeFontFamily } from "../shared/css_utils.js";
 
 // A font's PDFium face, made the first time `handle` is read: only the thread
 // that draws the font's text (main thread or renderer worker) loads it into
-// its pdfium_glyph.wasm. The font program is kept until then.
+// its pdfium_glyph.wasm. The font program is kept until then. A font without
+// a program (`substInfo` = its `pdfiumSubst`) gets PDFium's substitute.
 class PdfiumFontFace {
   #font;
 
   #handle = null;
 
+  #substInfo;
+
   error = null;
 
-  constructor(rasterizer, font) {
+  constructor(rasterizer, font, substInfo = null) {
     this.rasterizer = rasterizer;
     this.#font = font;
+    this.#substInfo = substInfo;
   }
 
   /** The font program is still needed (the face is not made yet). */
   get needsData() {
-    return this.#font !== null;
+    return this.#font !== null && !this.#substInfo;
   }
 
   get handle() {
@@ -51,7 +55,9 @@ class PdfiumFontFace {
     if (font) {
       this.#font = null;
       try {
-        this.#handle = this.rasterizer.addFont(font.data, !!font.sfntFile);
+        this.#handle = this.#substInfo
+          ? this.rasterizer.addSubstFont(this.#substInfo)
+          : this.rasterizer.addFont(font.data, !!font.sfntFile);
       } catch (ex) {
         this.error = `font ${font.loadedName}: ${ex.message}`;
         // eslint-disable-next-line no-console
@@ -60,7 +66,7 @@ class PdfiumFontFace {
           font
         );
       }
-      if (!font.fontExtraProperties) {
+      if (!font.fontExtraProperties && !this.#substInfo) {
         font.clearData();
       }
     }
@@ -241,6 +247,13 @@ class FontLoader {
       font.pdfiumGlyphs = { handle: null, error: String(reason) };
       return;
     }
+    // A simple font without an embedded program is drawn with PDFium's
+    // substitute even when pdf.js made a replacement program (Hellbox).
+    const substInfo = font.missingFile && font.pdfiumSubst;
+    if (substInfo) {
+      font.pdfiumGlyphs = new PdfiumFontFace(rasterizer, font, substInfo);
+      return;
+    }
     if (font.data) {
       font.pdfiumGlyphs = new PdfiumFontFace(rasterizer, font);
       return;
@@ -248,7 +261,8 @@ class FontLoader {
     const error =
       `font ${font.loadedName} (${font.fallbackName}) has no font program ` +
       `(missingFile: ${font.missingFile}, systemFontInfo: ` +
-      `${!!font.systemFontInfo}); system font substitution is not ported`;
+      `${!!font.systemFontInfo}) and PDFium has no substitute for it ` +
+      `(not a simple Type1 / TrueType font)`;
     font.pdfiumGlyphs = { handle: null, error };
     // eslint-disable-next-line no-console
     console.error(`PDFium glyphs: ${error}; its text is not drawn.`, font);
@@ -745,6 +759,10 @@ class FontFaceObject {
 
   get loadedName() {
     return this.#fontData.loadedName;
+  }
+
+  get pdfiumSubst() {
+    return this.#fontData.pdfiumSubst;
   }
 
   get mimetype() {

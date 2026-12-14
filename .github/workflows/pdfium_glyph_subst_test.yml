@@ -1,0 +1,61 @@
+name: PDFium glyphs - substitute fonts vs PDFium
+# Text in fonts with no embedded program (non-embedded standard-14 Type1 and
+# TrueType fonts) drawn by this pdf.js build with PDFium glyphs, compared with
+# PDFium itself (pypdfium2): ink, position and extent of every line.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["pdfium-glyph*"]
+    paths:
+      - "external/pdfium_glyph/**"
+      - "src/core/pdfium_subst.js"
+      - "src/core/evaluator.js"
+      - "src/core/fonts.js"
+      - "src/display/**"
+      - "src/shared/obj_bin_transform_utils.js"
+      - "test/pdfium_subst/**"
+      - ".github/workflows/pdfium_glyph_subst_test.yml"
+permissions: {}
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: lts/*
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Set up emsdk 7.0.5
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install 7.0.5
+          "$RUNNER_TEMP/emsdk/emsdk" activate 7.0.5
+      - name: Build pdfium_glyph.wasm
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          bash external/pdfium_glyph/build.sh
+      - name: Build pdf.js (gulp generic)
+        run: npx gulp generic
+      - name: Python packages
+        run: python3 -m pip install --quiet pypdfium2 pillow numpy
+      - name: Generate the test PDF
+        run: python3 test/pdfium_subst/make_pdf.py "$RUNNER_TEMP/subst"
+      - name: Render with PDFium
+        run: python3 test/pdfium_subst/render_pdfium.py "$RUNNER_TEMP/subst/subst_fonts.pdf" 2 "$RUNNER_TEMP/subst/pdfium.png"
+      - name: Render with pdf.js
+        run: node test/pdfium_subst/render_pdfjs.mjs build/generic "$RUNNER_TEMP/subst" 2 "$RUNNER_TEMP/subst/pdfjs.png"
+      - name: Compare
+        run: python3 test/pdfium_subst/compare.py "$RUNNER_TEMP/subst/pdfjs.png" "$RUNNER_TEMP/subst/pdfium.png" "$RUNNER_TEMP/subst/boxes.json" 2
+      - name: Upload renders
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: subst-renders
+          path: ${{ runner.temp }}/subst/

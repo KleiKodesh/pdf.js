@@ -18,6 +18,10 @@
 // and composited like CFX_RenderDevice::DrawNormalText; outlines for stroked,
 // clipped, pattern-filled and large text come from CFX_Face::LoadGlyphPath.
 // Every glyph is rendered on each draw: there is no glyph store.
+//
+// A simple font with no embedded program is drawn with PDFium's built-in
+// fonts (compiled into the wasm), chosen by src/core/pdfium_subst.js and
+// mapped per character code by pg_glyph_map: see `addSubstFont`.
 
 const WASM_FILE = "pdfium_glyph.wasm";
 
@@ -149,6 +153,165 @@ class PdfiumGlyphRasterizer {
     return handle;
   }
 
+  /**
+   * A font without a program, as PDFium substitutes it: `json` is the font's
+   * `pdfiumSubst` (src/core/pdfium_subst.js). Its glyphs are picked by
+   * character code (`addChar` / `charPath`).
+   */
+  addSubstFont(json) {
+    const info = JSON.parse(json);
+    const ex = this.#exports;
+    const face = ex.pg_subst_face(info.face, info.mm, info.weight, info.italic);
+    // CPDF_Font::FallbackFontFromCharcode: LoadSubstFace("Arial") is the
+    // built-in Helvetica (CFX_StandardFont kHelvetica = 4), no style.
+    const fallbackFace = face ? ex.pg_subst_face(4, 0, 0, 0) : 0;
+    if (!face || !fallbackFace) {
+      if (face) {
+        ex.pg_face_done(face);
+      }
+      throw new Error(
+        `PDFium glyphs: built-in font ${info.face} failed to load`
+      );
+    }
+    // 256 NUL-terminated glyph names (PDF names are byte strings).
+    const names = info.names ?? [];
+    let namesLength = 256;
+    for (const name of names) {
+      namesLength += name.length;
+    }
+    const namesPtr = ex.malloc(namesLength);
+    const uniPtr = ex.malloc(256 * 4);
+    const outPtr = ex.malloc(768 * 4);
+    let result = -100;
+    const glyphs = new Int32Array(768);
+    if (namesPtr && uniPtr && outPtr) {
+      const bytes = new Uint8Array(this.#heap, namesPtr, namesLength);
+      let k = 0;
+      for (let c = 0; c < 256; c++) {
+        const name = names[c] ?? "";
+        for (let j = 0; j < name.length; j++) {
+          bytes[k++] = name.charCodeAt(j) & 0xff;
+        }
+        bytes[k++] = 0;
+      }
+      new Uint32Array(this.#heap, uniPtr, 256).set(
+        info.toUni ?? new Uint32Array(256)
+      );
+      const bits =
+        (info.names ? 1 : 0) |
+        (info.toUnicodeKey ? 2 : 0) |
+        (info.tt ? 4 : 0) |
+        (info.toUnicodeStream ? 8 : 0);
+      result = ex.pg_glyph_map(
+        face,
+        fallbackFace,
+        info.flags,
+        info.enc,
+        bits,
+        namesPtr,
+        uniPtr,
+        outPtr
+      );
+      if (result === 0) {
+        glyphs.set(new Int32Array(this.#heap, outPtr, 768));
+      }
+    }
+    ex.free(namesPtr);
+    ex.free(uniPtr);
+    ex.free(outPtr);
+    if (result !== 0) {
+      ex.pg_face_done(face);
+      ex.pg_face_done(fallbackFace);
+      throw new Error(
+        `PDFium glyphs: pg_glyph_map failed (${result}) for built-in font ` +
+          `${info.face}, flags ${info.flags}, encoding ${info.enc}`
+      );
+    }
+    const widths = Int32Array.from(info.widths);
+    // CPDF_FaceBasedSimpleFont::LoadCommon (L152-171): all-caps fonts give
+    // the lower-case codes the upper-case widths.
+    if (info.flags & 0x10000) {
+      for (const [from, to] of [
+        [0x61, 0x7a],
+        [0xe0, 0xf6],
+        [0xf8, 0xfd],
+      ]) {
+        for (let i = from; i <= to; i++) {
+          if (widths[i - 32]) {
+            widths[i] = widths[i - 32];
+          }
+        }
+      }
+    }
+    const fallback = { face: fallbackFace, hinted: false, subst: null };
+    const handle = {
+      face,
+      hinted: false,
+      subst: { glyphs, widths, fallback, useFontWidth: !!info.useFontWidth },
+    };
+    this.#faces.add(handle);
+    this.#faces.add(fallback);
+    return handle;
+  }
+
+  /**
+   * CPDF_FaceBasedSimpleFont::GetCharWidth (L112-123) with LoadCharMetrics'
+   * width part (L39-79): TextCharPos::font_char_width_ of a substituted font.
+   */
+  #charWidth(handle, code) {
+    const { widths, glyphs, useFontWidth } = handle.subst;
+    // Widths are only read from the face when the font has no /Widths.
+    if (widths[code] === 0xffff && useFontWidth) {
+      const glyph = glyphs[512 + code];
+      if (glyph === 0xffff) {
+        if (code !== 32) {
+          widths[code] = this.#charWidth(handle, 32);
+        }
+      } else {
+        widths[code] = this.#exports.pg_glyph_width(handle.face, glyph);
+      }
+      if (widths[code] === 0xffff) {
+        widths[code] = 0;
+      }
+    }
+    return widths[code];
+  }
+
+  /**
+   * The face, glyph index and font_char_width_ of a character:
+   * CPDF_Font::GetCharPosList for a substituted font (by character code),
+   * else the glyph of `character` in the font's own program.
+   * Returns null when PDFium has no glyph to draw (glyph index -1).
+   */
+  #resolve(handle, character, code) {
+    const { subst } = handle;
+    if (!subst) {
+      return [handle, this.glyphIndex(handle, character), 0];
+    }
+    // GlyphFromCharCode: codes above 0xff have no glyph.
+    if (!(code >= 0 && code <= 0xff)) {
+      return null;
+    }
+    const glyph = subst.glyphs[code];
+    if (glyph < 0) {
+      return null;
+    }
+    const width = this.#charWidth(handle, code);
+    return [subst.glyphs[256 + code] ? subst.fallback : handle, glyph, width];
+  }
+
+  /** `addGlyph` for a character (`code` = its PDF character code). */
+  addChar(handle, character, code, a, b, c, d, x, y) {
+    const r = this.#resolve(handle, character, code);
+    return r ? this.addGlyph(r[0], r[1], a, b, c, d, x, y, r[2]) : false;
+  }
+
+  /** `glyphPath` for a character (`code` = its PDF character code). */
+  charPath(handle, character, code) {
+    const r = this.#resolve(handle, character, code);
+    return r ? this.glyphPath(r[0], r[1], r[2]) : null;
+  }
+
   /** Frees every font (document cleanup); their handles become unusable. */
   clear() {
     for (const handle of this.#faces) {
@@ -193,10 +356,12 @@ class PdfiumGlyphRasterizer {
 
   /**
    * (a, b, c, d) = PDFium's char2device matrix (glyph space y up, device y
-   * up); (x, y) = glyph origin in device pixels. Returns true when the
-   * pending glyphs should be drawn now (`finish`) to bound their memory.
+   * up); (x, y) = glyph origin in device pixels; `destWidth` =
+   * TextCharPos::font_char_width_ (substituted fonts, else 0). Returns true
+   * when the pending glyphs should be drawn now (`finish`) to bound their
+   * memory.
    */
-  addGlyph(handle, glyphIndex, a, b, c, d, x, y) {
+  addGlyph(handle, glyphIndex, a, b, c, d, x, y, destWidth = 0) {
     if (!handle.face) {
       throw new Error("PDFium glyphs: the font was released.");
     }
@@ -208,7 +373,8 @@ class PdfiumGlyphRasterizer {
       c,
       d,
       x,
-      y
+      y,
+      destWidth
     );
     if (r < 0) {
       // PDFium skips a glyph LoadGlyphBitmap could not make (nullptr).
@@ -271,12 +437,12 @@ class PdfiumGlyphRasterizer {
   }
 
   /** CFX_Face::LoadGlyphPath as a Path2D in em units, y up; null if empty. */
-  glyphPath(handle, glyphIndex) {
+  glyphPath(handle, glyphIndex, destWidth = 0) {
     if (!handle.face) {
       throw new Error("PDFium glyphs: the font was released.");
     }
     const ex = this.#exports;
-    const n = ex.pg_path(handle.face, glyphIndex);
+    const n = ex.pg_path(handle.face, glyphIndex, destWidth);
     if (n < 0) {
       // PDFium draws nothing for a glyph without a path.
       this.#logFailure(

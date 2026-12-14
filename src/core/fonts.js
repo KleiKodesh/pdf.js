@@ -105,6 +105,7 @@ const EXPORT_DATA_PROPERTIES = [
   "italic",
   "loadedName",
   "missingFile",
+  "pdfiumSubst",
   "remeasure",
   "sfntFile",
   "systemFontInfo",
@@ -3854,7 +3855,8 @@ class Font {
     }
 
     glyph = new Glyph(
-      this.fontExtraProperties,
+      // A font PDFium substitutes picks its glyphs by character code.
+      this.fontExtraProperties || !!this.pdfiumSubst,
       charcode,
       fontChar,
       unicode,

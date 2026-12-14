@@ -30,6 +30,42 @@ pdfium_file third_party/freetype/include/freetype-custom-config/ftoption.h "$WOR
 pdfium_file third_party/freetype/include/freetype-custom-config/ftmodule.h "$WORK/inc/freetype-custom-config/ftmodule.h"
 pdfium_file third_party/freetype/include/pstables.h "$WORK/inc/pstables.h"
 
+# PDFium's built-in fonts and the tables of its substitute-font code, turned
+# into a C header (pdfium_tables.h) by extract_tables.py.
+mkdir -p "$WORK/src"
+SPECS=""
+for f in FoxitFixed FoxitFixedBold FoxitFixedBoldItalic FoxitFixedItalic \
+         FoxitSans FoxitSansBold FoxitSansBoldItalic FoxitSansItalic \
+         FoxitSerif FoxitSerifBold FoxitSerifBoldItalic FoxitSerifItalic \
+         FoxitSymbol FoxitDingbats FoxitSerifMM FoxitSansMM; do
+  pdfium_file "core/fxge/fontdata/chromefontdata/$f.cpp" "$WORK/src/$f.cpp"
+  # The licence LICENSE_PDFIUM_FONTS states.
+  grep -q "Use of this source code is governed by a BSD-style license" "$WORK/src/$f.cpp" || {
+    echo "$f.cpp: unexpected licence header" >&2
+    exit 1
+  }
+  SPECS="$SPECS uint8_t:k${f}FontData:$WORK/src/$f.cpp"
+done
+pdfium_file core/fxge/cfx_substfont.cpp "$WORK/src/cfx_substfont.cpp"
+pdfium_file core/fpdfapi/font/cpdf_fontencoding.cpp "$WORK/src/cpdf_fontencoding.cpp"
+pdfium_file core/fpdfapi/parser/fpdf_parser_decode.cpp "$WORK/src/fpdf_parser_decode.cpp"
+for t in kWeightPow kWeightPow11; do
+  SPECS="$SPECS uint8_t:$t:$WORK/src/cfx_substfont.cpp"
+done
+SPECS="$SPECS int8_t:kAngleSkew:$WORK/src/cfx_substfont.cpp"
+for t in kStandardEncodingNames kAdobeWinAnsiEncodingNames kMacRomanEncodingNames \
+         kMacExpertEncodingNames kPDFDocEncodingNames kAdobeSymbolEncodingNames \
+         kZapfEncodingNames; do
+  SPECS="$SPECS char*:$t:$WORK/src/cpdf_fontencoding.cpp"
+done
+for t in kMSSymbolEncoding kStandardEncoding kMacRomanEncoding kAdobeWinAnsiEncoding \
+         kMacExpertEncoding kAdobeSymbolEncoding kZapfEncoding; do
+  SPECS="$SPECS uint16_t:$t:$WORK/src/cpdf_fontencoding.cpp"
+done
+SPECS="$SPECS uint16_t:kPDFDocEncoding:$WORK/src/fpdf_parser_decode.cpp"
+# shellcheck disable=SC2086
+python3 "$HERE/extract_tables.py" "$WORK/inc/pdfium_tables.h" $SPECS
+
 curl -fsSL --retry 6 --retry-delay 10 --retry-all-errors "https://chromium.googlesource.com/chromium/src/third_party/freetype2/+archive/$FREETYPE_COMMIT.tar.gz" \
   | tar -xz -C "$WORK/freetype"
 
@@ -42,7 +78,7 @@ for s in base/ftbase.c base/ftbitmap.c base/ftdebug.c base/ftfstype.c base/ftgly
   SRCS="$SRCS $F/$s"
 done
 
-EXPORTS="_pg_init,_pg_res,_pg_face_new,_pg_face_done,_pg_char_index,_pg_run_begin,_pg_set_color,_pg_run_add,_pg_run_finish,_pg_path,_pg_path_buf,_malloc,_free"
+EXPORTS="_pg_init,_pg_res,_pg_face_new,_pg_face_done,_pg_char_index,_pg_run_begin,_pg_set_color,_pg_run_add,_pg_run_finish,_pg_path,_pg_path_buf,_pg_subst_face,_pg_glyph_map,_pg_glyph_width,_malloc,_free"
 
 # PG_REFERENCE_GLYPH_STORE=1 builds the never-shipped measurement variant with a
 # glyph bitmap store (pdfium_glyph_store_reference.wasm).
