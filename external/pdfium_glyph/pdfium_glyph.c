@@ -111,10 +111,17 @@ EXPORT Face* pg_face_new(uint8_t* data, int len, int tt_ot) {
   return f;
 }
 
+#ifdef PG_REFERENCE_GLYPH_STORE
+static void store_drop_face(const Face* f);
+#endif
+
 EXPORT void pg_face_done(Face* f) {
   if (!f) {
     return;
   }
+#ifdef PG_REFERENCE_GLYPH_STORE
+  store_drop_face(f);
+#endif
   FT_Done_Face(f->face);
   free(f->data);
   free(f);
@@ -137,6 +144,7 @@ typedef struct {
   int pitch;
   int x_subpixel;
   size_t offset;     /* into arena */
+  const uint8_t* ext; /* reference build only: bitmap held by the store */
 } Glyph;
 
 static Glyph* glyphs;
@@ -173,8 +181,121 @@ static int reserve(void** buf, size_t* cap, size_t need) {
  * DrawNormalText origin rules. (a, b, c, d) = PDFium's char2device matrix:
  * x' = a x + c y, y' = b x + d y, glyph space y up, device y up.
  * Returns 0 when drawn (or empty), < 0 on a FreeType error. */
+#ifdef PG_REFERENCE_GLYPH_STORE
+/* REFERENCE MEASUREMENT BUILD ONLY (pdfium_glyph_store_reference.wasm, never
+ * shipped): a glyph bitmap store in the spirit of PDFium's CFX_GlyphCache
+ * (key: glyph index + matrix), kept until the face is freed. */
+typedef struct StoreEntry {
+  const Face* face;
+  int gid, ia, ib, ic, id;
+  int left, top, width, rows, pitch;
+  uint8_t* bits;
+  struct StoreEntry* next;
+} StoreEntry;
+#define STORE_BUCKETS 65536
+static StoreEntry* store[STORE_BUCKETS];
+static unsigned store_hash(const Face* f, int gid, int ia, int ib, int ic,
+                           int id) {
+  unsigned h = (unsigned)(uintptr_t)f * 2654435761u;
+  h ^= (unsigned)gid * 40503u;
+  h = h * 31 + (unsigned)ia;
+  h = h * 31 + (unsigned)ib;
+  h = h * 31 + (unsigned)ic;
+  h = h * 31 + (unsigned)id;
+  return h & (STORE_BUCKETS - 1);
+}
+static void store_drop_face(const Face* f) {
+  for (int i = 0; i < STORE_BUCKETS; i++) {
+    StoreEntry** pp = &store[i];
+    while (*pp) {
+      StoreEntry* e = *pp;
+      if (e->face == f) {
+        *pp = e->next;
+        free(e->bits);
+        free(e);
+      } else {
+        pp = &e->next;
+      }
+    }
+  }
+}
+#endif
+
+static int render_glyph(Face* f, int glyph_index, float a, float b, float c,
+                        float d, float device_x, float device_y);
+
 EXPORT int pg_run_add(Face* f, int glyph_index, float a, float b, float c,
                       float d, float device_x, float device_y) {
+#ifdef PG_REFERENCE_GLYPH_STORE
+  int ia = (int)lroundf(a * 10000), ib = (int)lroundf(b * 10000),
+      ic = (int)lroundf(c * 10000), id = (int)lroundf(d * 10000);
+  unsigned h = store_hash(f, glyph_index, ia, ib, ic, id);
+  StoreEntry* e = store[h];
+  while (e && !(e->face == f && e->gid == glyph_index && e->ia == ia &&
+                e->ib == ib && e->ic == ic && e->id == id)) {
+    e = e->next;
+  }
+  if (!e) {
+    int before = nglyphs;
+    int r = render_glyph(f, glyph_index, a, b, c, d, device_x, device_y);
+    if (r < 0) {
+      return r;
+    }
+    e = calloc(1, sizeof(StoreEntry));
+    if (!e) {
+      return -5;
+    }
+    e->face = f;
+    e->gid = glyph_index;
+    e->ia = ia;
+    e->ib = ib;
+    e->ic = ic;
+    e->id = id;
+    if (nglyphs > before) {
+      Glyph* g = &glyphs[nglyphs - 1];
+      size_t n = (size_t)g->pitch * g->rows;
+      e->bits = malloc(n);
+      if (!e->bits) {
+        free(e);
+        return -5;
+      }
+      memcpy(e->bits, arena + g->offset, n);
+      e->left = g->left;
+      e->top = g->top;
+      e->width = g->width;
+      e->rows = g->rows;
+      e->pitch = g->pitch;
+    }
+    e->next = store[h];
+    store[h] = e;
+    return 0;
+  }
+  if (!e->bits) {
+    return 0;
+  }
+  if (!reserve((void**)&glyphs, &glyph_cap,
+               (size_t)(nglyphs + 1) * sizeof(Glyph))) {
+    return -5;
+  }
+  Glyph* g = &glyphs[nglyphs++];
+  g->ox = (int)floorf(device_x);
+  g->oy = (int)lroundf(device_y);
+  g->x_subpixel = (int)(device_x * 3) % 3;
+  g->left = e->left;
+  g->top = e->top;
+  g->width = e->width;
+  g->rows = e->rows;
+  g->pitch = e->pitch;
+  g->offset = 0;
+  g->ext = e->bits;
+  return 0;
+#else
+  return render_glyph(f, glyph_index, a, b, c, d, device_x, device_y);
+#endif
+}
+
+static int render_glyph(Face* f, int glyph_index, float a, float b, float c,
+                        float d, float device_x, float device_y) {
   FT_Face rec = f->face;
   /* ComputeFTMatrix: validate every component against int32 range. */
   const float k = 65536.0f / 64.0f;
@@ -246,6 +367,7 @@ EXPORT int pg_run_add(Face* f, int glyph_index, float a, float b, float c,
     g->rows = bm->rows;
     g->pitch = pitch;
     g->offset = arena_len;
+    g->ext = NULL;
     arena_len += n;
   }
 done: {
@@ -325,8 +447,8 @@ EXPORT uint8_t* pg_run_finish(int r, int g, int b, int alpha, int clip_w,
       if (dest_row < 0 || dest_row >= h) {
         continue;
       }
-      const uint8_t* src_scan =
-          arena + gl->offset + (size_t)row * gl->pitch + (start_col - px) * 3;
+      const uint8_t* src_scan = (gl->ext ? gl->ext : arena + gl->offset) +
+                                (size_t)row * gl->pitch + (start_col - px) * 3;
       uint8_t* dest = out + ((size_t)dest_row * w + start_col) * 4;
       int xs = gl->x_subpixel;
       for (int col = start_col; col < end_col; col++, src_scan += 3, dest += 4) {

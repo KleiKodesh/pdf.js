@@ -44,16 +44,25 @@ done
 
 EXPORTS="_pg_init,_pg_res,_pg_face_new,_pg_face_done,_pg_char_index,_pg_run_begin,_pg_run_add,_pg_run_finish,_pg_path,_pg_path_buf,_malloc,_free"
 
-emcc -O2 -DFT2_BUILD_LIBRARY \
+# PG_REFERENCE_GLYPH_STORE=1 builds the never-shipped measurement variant with a
+# glyph bitmap store (pdfium_glyph_store_reference.wasm).
+OUT="$HERE/pdfium_glyph.wasm"
+DEFS=""
+if [ "${PG_REFERENCE_GLYPH_STORE:-}" = "1" ]; then
+  OUT="$HERE/pdfium_glyph_store_reference.wasm"
+  DEFS="-DPG_REFERENCE_GLYPH_STORE"
+fi
+
+emcc -O2 -DFT2_BUILD_LIBRARY $DEFS \
   '-DFT_CONFIG_MODULES_H="freetype-custom-config/ftmodule.h"' \
   '-DFT_CONFIG_OPTIONS_H="freetype-custom-config/ftoption.h"' \
   -I"$WORK/inc" -I"$WORK/freetype/include" \
   $SRCS "$HERE/pdfium_glyph.c" \
-  -o "$HERE/pdfium_glyph.wasm" \
+  -o "$OUT" \
   --no-entry -sSTANDALONE_WASM=1 -sFILESYSTEM=0 -sSUPPORT_LONGJMP=wasm \
   -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=2MB -sSTACK_SIZE=256KB \
   -sEXPORTED_FUNCTIONS="$EXPORTS"
 
-ls -l "$HERE/pdfium_glyph.wasm"
-echo "gzip: $(gzip -9c "$HERE/pdfium_glyph.wasm" | wc -c) bytes"
-sha256sum "$HERE/pdfium_glyph.wasm"
+ls -l "$OUT"
+echo "gzip: $(gzip -9c "$OUT" | wc -c) bytes"
+sha256sum "$OUT"
