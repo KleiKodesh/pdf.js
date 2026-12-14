@@ -52,8 +52,16 @@ if [ "${PG_REFERENCE_GLYPH_STORE:-}" = "1" ]; then
   OUT="$HERE/pdfium_glyph_store_reference.wasm"
   DEFS="-DPG_REFERENCE_GLYPH_STORE"
 fi
+# Measurement variants (never shipped): PG_VARIANT names the output
+# (pdfium_glyph_<variant>.wasm), PG_OPT replaces -O2, PG_EXTRA_FLAGS is added
+# (e.g. --profiling-funcs for function names in CPU profiles).
+OPT="${PG_OPT:--O2}"
+if [ -n "${PG_VARIANT:-}" ]; then
+  OUT="$HERE/pdfium_glyph_${PG_VARIANT}.wasm"
+fi
 
-emcc -O2 -DFT2_BUILD_LIBRARY $DEFS \
+# shellcheck disable=SC2086
+emcc $OPT ${PG_EXTRA_FLAGS:-} -DFT2_BUILD_LIBRARY $DEFS \
   '-DFT_CONFIG_MODULES_H="freetype-custom-config/ftmodule.h"' \
   '-DFT_CONFIG_OPTIONS_H="freetype-custom-config/ftoption.h"' \
   -I"$WORK/inc" -I"$WORK/freetype/include" \

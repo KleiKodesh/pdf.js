@@ -1,6 +1,8 @@
 name: PDFium glyph reference build
-# Measurement only: builds pdfium_glyph_store_reference.wasm (pdfium_glyph.wasm plus a
-# glyph bitmap store, never shipped) and publishes it as a release asset.
+# Measurement only, never shipped: builds pdfium_glyph_store_reference.wasm
+# (pdfium_glyph.wasm plus a glyph bitmap store) and pdfium_glyph_<variant>.wasm
+# builds with other compiler flags (function names for CPU profiles, -O3, SIMD),
+# and publishes them as release assets of one pre-release.
 on:
   workflow_dispatch:
   push:
@@ -26,12 +28,24 @@ jobs:
         run: |
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           PG_REFERENCE_GLYPH_STORE=1 bash external/pdfium_glyph/build.sh
+          bash external/pdfium_glyph/build.sh
+          PG_VARIANT=profiling PG_EXTRA_FLAGS=--profiling-funcs bash external/pdfium_glyph/build.sh
+          PG_VARIANT=o3 PG_OPT=-O3 bash external/pdfium_glyph/build.sh
+          PG_VARIANT=o3_simd PG_OPT=-O3 PG_EXTRA_FLAGS=-msimd128 bash external/pdfium_glyph/build.sh
+          PG_VARIANT=o3_simd_profiling PG_OPT=-O3 PG_EXTRA_FLAGS="-msimd128 --profiling-funcs" bash external/pdfium_glyph/build.sh
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="pdfium-glyph-reference-$(git rev-parse --short=9 HEAD)"
-          gh release create "$TAG" external/pdfium_glyph/pdfium_glyph_store_reference.wasm \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "$TAG" \
-            --notes "Measurement-only build with a glyph store; not part of pdfjs-dist."
+          ASSETS=$(ls external/pdfium_glyph/pdfium_glyph*.wasm)
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            # shellcheck disable=SC2086
+            gh release upload "$TAG" $ASSETS --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            # shellcheck disable=SC2086
+            gh release create "$TAG" $ASSETS \
+              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "$TAG" \
+              --notes "Measurement-only builds (glyph store, compiler-flag variants); not part of pdfjs-dist."
+          fi
           echo "Tag: $TAG"
