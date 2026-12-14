@@ -104,7 +104,8 @@ class ObjectHandler {
           // Needs `font.data`, so it must finish before `clearData` below.
           this.fontLoader.bindPdfiumGlyphs(font),
         ]).finally(() => {
-          if (!font.fontExtraProperties) {
+          // A PDFium face made on first use still needs the font program.
+          if (!font.fontExtraProperties && !font.pdfiumGlyphs?.needsData) {
             // Immediately release the `font.data` property once the font
             // has been attached to the DOM, since it's no longer needed,
             // rather than waiting for a `PDFDocumentProxy.cleanup` call.

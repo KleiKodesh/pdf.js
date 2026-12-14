@@ -26,6 +26,48 @@ import { makePathFromDrawOPS } from "./display_utils.js";
 import { PdfiumGlyphRasterizer } from "./pdfium_glyph.js";
 import { serializeFontFamily } from "../shared/css_utils.js";
 
+// A font's PDFium face, made the first time `handle` is read: only the thread
+// that draws the font's text (main thread or renderer worker) loads it into
+// its pdfium_glyph.wasm. The font program is kept until then.
+class PdfiumFontFace {
+  #font;
+
+  #handle = null;
+
+  error = null;
+
+  constructor(rasterizer, font) {
+    this.rasterizer = rasterizer;
+    this.#font = font;
+  }
+
+  /** The font program is still needed (the face is not made yet). */
+  get needsData() {
+    return this.#font !== null;
+  }
+
+  get handle() {
+    const font = this.#font;
+    if (font) {
+      this.#font = null;
+      try {
+        this.#handle = this.rasterizer.addFont(font.data, !!font.sfntFile);
+      } catch (ex) {
+        this.error = `font ${font.loadedName}: ${ex.message}`;
+        // eslint-disable-next-line no-console
+        console.error(
+          `PDFium glyphs: ${this.error}; its text is not drawn.`,
+          font
+        );
+      }
+      if (!font.fontExtraProperties) {
+        font.clearData();
+      }
+    }
+    return this.#handle;
+  }
+}
+
 class FontLoader {
   #nativeFontFaces = new Set();
 
@@ -183,9 +225,10 @@ class FontLoader {
   }
 
   /**
-   * Gives `font` its PDFium face (`font.pdfiumGlyphs`). Must run before the
-   * font data is cleared. Failures are logged and leave `error` set: the
-   * font's text is then not drawn.
+   * Gives `font` its PDFium face (`font.pdfiumGlyphs`), made when its text is
+   * first drawn. Must run before the font data is cleared; the data is then
+   * kept while `font.pdfiumGlyphs.needsData`. Failures are logged and leave
+   * `error` set: the font's text is then not drawn.
    */
   async bindPdfiumGlyphs(font) {
     if (!this.#pdfiumGlyphs || font.isType3Font || font.pdfiumGlyphs) {
@@ -198,25 +241,14 @@ class FontLoader {
       font.pdfiumGlyphs = { handle: null, error: String(reason) };
       return;
     }
-    const { data, loadedName } = font;
-    let error = null;
-    if (!data) {
-      error =
-        `font ${loadedName} (${font.fallbackName}) has no font program ` +
-        `(missingFile: ${font.missingFile}, systemFontInfo: ` +
-        `${!!font.systemFontInfo}); system font substitution is not ported`;
-    } else {
-      try {
-        font.pdfiumGlyphs = {
-          rasterizer,
-          handle: rasterizer.addFont(data, !!font.sfntFile),
-          error: null,
-        };
-        return;
-      } catch (ex) {
-        error = `font ${loadedName}: ${ex.message}`;
-      }
+    if (font.data) {
+      font.pdfiumGlyphs = new PdfiumFontFace(rasterizer, font);
+      return;
     }
+    const error =
+      `font ${font.loadedName} (${font.fallbackName}) has no font program ` +
+      `(missingFile: ${font.missingFile}, systemFontInfo: ` +
+      `${!!font.systemFontInfo}); system font substitution is not ported`;
     font.pdfiumGlyphs = { handle: null, error };
     // eslint-disable-next-line no-console
     console.error(`PDFium glyphs: ${error}; its text is not drawn.`, font);
