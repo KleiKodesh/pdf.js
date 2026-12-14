@@ -3,6 +3,9 @@ name: PDFium glyph reference build
 # glyph bitmap store, never shipped) and publishes it as a release asset.
 on:
   workflow_dispatch:
+  push:
+    branches: ["pdfium-glyph*"]
+    paths: ["external/pdfium_glyph/**", ".github/workflows/pdfium_glyph_reference.yml"]
 permissions: {}
 
 jobs:
