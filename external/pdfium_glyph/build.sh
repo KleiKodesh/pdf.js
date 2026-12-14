@@ -42,7 +42,7 @@ for s in base/ftbase.c base/ftbitmap.c base/ftdebug.c base/ftfstype.c base/ftgly
   SRCS="$SRCS $F/$s"
 done
 
-EXPORTS="_pg_init,_pg_res,_pg_face_new,_pg_face_done,_pg_char_index,_pg_run_begin,_pg_run_add,_pg_run_finish,_pg_path,_pg_path_buf,_malloc,_free"
+EXPORTS="_pg_init,_pg_res,_pg_face_new,_pg_face_done,_pg_char_index,_pg_run_begin,_pg_set_color,_pg_run_add,_pg_run_finish,_pg_path,_pg_path_buf,_malloc,_free"
 
 # PG_REFERENCE_GLYPH_STORE=1 builds the never-shipped measurement variant with a
 # glyph bitmap store (pdfium_glyph_store_reference.wasm).

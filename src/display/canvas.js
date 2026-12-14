@@ -65,6 +65,44 @@ const EXECUTION_TIME = 15; // ms
 // Defines the number of steps before checking the execution time.
 const EXECUTION_STEPS = 10;
 
+// Operators that neither draw nor change the clip, alpha, blend mode or
+// filter: PDFium-glyph text of the showText operators around them is drawn
+// together (CanvasGraphics.#pdfiumText). `endText` is one of them unless it
+// applies a text clip.
+const PDFIUM_TEXT_BATCH_OPS = new Set([
+  OPS.dependency,
+  OPS.beginText,
+  OPS.endText,
+  OPS.setCharSpacing,
+  OPS.setWordSpacing,
+  OPS.setHScale,
+  OPS.setLeading,
+  OPS.setFont,
+  OPS.setTextRenderingMode,
+  OPS.setTextRise,
+  OPS.moveText,
+  OPS.setLeadingMoveText,
+  OPS.setTextMatrix,
+  OPS.nextLine,
+  OPS.showText,
+  OPS.showSpacedText,
+  OPS.nextLineShowText,
+  OPS.nextLineSetSpacingShowText,
+  OPS.setFillColorSpace,
+  OPS.setStrokeColorSpace,
+  OPS.setFillGray,
+  OPS.setStrokeGray,
+  OPS.setFillRGBColor,
+  OPS.setStrokeRGBColor,
+  OPS.setFillCMYKColor,
+  OPS.setStrokeCMYKColor,
+  OPS.markPoint,
+  OPS.markPointProps,
+  OPS.beginMarkedContent,
+  OPS.beginMarkedContentProps,
+  OPS.endMarkedContent,
+]);
+
 const FULL_CHUNK_HEIGHT = 16;
 
 // Used to get some coordinates.
@@ -555,6 +593,10 @@ const NORMAL_CLIP = {};
 const EO_CLIP = {};
 
 class CanvasGraphics {
+  // PDFium-glyph text collected but not drawn yet: { rasterizer, ctx, alpha,
+  // op, filter }.
+  #pdfiumText = null;
+
   // Only used in rescaleAndStroke. The goal is to avoid
   // creating a new DOMMatrix object each time we need it.
   static #SCALE_MATRIX = null;
@@ -778,6 +820,14 @@ class CanvasGraphics {
           // TODO: There is a `undefined` coming from somewhere.
           fnArgs = argsArray[i] ?? null;
 
+          if (
+            this.#pdfiumText !== null &&
+            (!PDFIUM_TEXT_BATCH_OPS.has(fnId) ||
+              (fnId === OPS.endText && this.pendingTextPaths))
+          ) {
+            this.#flushPdfiumText();
+          }
+
           if (fnId !== OPS.dependency) {
             if (fnArgs === null) {
               this[fnId](i);
@@ -821,7 +871,23 @@ class CanvasGraphics {
       }
     } finally {
       this._pathCache = prevPathCache;
+      // Every chunk ends with its text on the canvas.
+      this.#flushPdfiumText();
     }
+  }
+
+  // Draws the collected glyphs and ends the batch.
+  #flushPdfiumText() {
+    const pending = this.#pdfiumText;
+    if (pending) {
+      this.#pdfiumText = null;
+      pending.rasterizer.finish(pending.ctx);
+    }
+  }
+
+  // Draws the collected glyphs; the batch goes on (same state).
+  #drawPdfiumText() {
+    this.#pdfiumText?.rasterizer.finish(this.#pdfiumText.ctx);
   }
 
   #restoreInitialState() {
@@ -2807,7 +2873,7 @@ class CanvasGraphics {
       const a = m.a * em,
         b = -m.b * em;
       if (Math.abs(a) + Math.abs(b) <= 50) {
-        rasterizer.addGlyph(
+        const flush = rasterizer.addGlyph(
           handle,
           rasterizer.glyphIndex(handle, character),
           a,
@@ -2817,6 +2883,9 @@ class CanvasGraphics {
           m.a * x + m.c * y + m.e,
           m.b * x + m.d * y + m.f
         );
+        if (flush) {
+          this.#drawPdfiumText();
+        }
         this.dependencyTracker?.recordCharacterBBox(
           opIdx,
           ctx,
@@ -2829,6 +2898,7 @@ class CanvasGraphics {
         return;
       }
     }
+    this.#drawPdfiumText(); // Outlines are drawn right away: keep the order.
     this.paintChar(
       opIdx,
       character,
@@ -2890,6 +2960,9 @@ class CanvasGraphics {
 
     const current = this.current;
     const font = current.font;
+    if (!font.pdfiumGlyphs?.handle) {
+      this.#flushPdfiumText(); // Keep the drawing order.
+    }
     if (font.isType3Font) {
       const started = this.#beginKnockoutElement(current.fillAlpha);
       this.showType3Text(opIdx, glyphs);
@@ -2983,10 +3056,34 @@ class CanvasGraphics {
     const { pdfiumGlyphs } = font;
     // One CFX_RenderDevice::DrawNormalText call per showText: fill-only text
     // in a plain colour (CPDF_RenderStatus::ProcessText).
-    const pdfiumRun =
-      !!pdfiumGlyphs?.handle &&
-      simpleFillText &&
-      pdfiumGlyphs.rasterizer.beginRun(ctx.fillStyle);
+    let pdfiumRun = false;
+    if (pdfiumGlyphs?.handle && simpleFillText) {
+      const { rasterizer } = pdfiumGlyphs;
+      const pending = this.#pdfiumText;
+      if (
+        pending &&
+        (pending.rasterizer !== rasterizer ||
+          pending.ctx !== ctx ||
+          pending.alpha !== ctx.globalAlpha ||
+          pending.op !== ctx.globalCompositeOperation ||
+          pending.filter !== ctx.filter)
+      ) {
+        this.#flushPdfiumText();
+      }
+      if (rasterizer.setColor(ctx.fillStyle)) {
+        if (!this.#pdfiumText) {
+          rasterizer.begin();
+          this.#pdfiumText = {
+            rasterizer,
+            ctx,
+            alpha: ctx.globalAlpha,
+            op: ctx.globalCompositeOperation,
+            filter: ctx.filter,
+          };
+        }
+        pdfiumRun = true;
+      }
+    }
 
     if (font.isInvalidPDFjsFont) {
       const chars = [];
@@ -3203,8 +3300,12 @@ class CanvasGraphics {
     } else {
       current.x += x * textHScale;
     }
-    if (pdfiumRun) {
-      pdfiumGlyphs.rasterizer.finishRun(ctx);
+    if (
+      this.#pdfiumText &&
+      (current.activeSMask || this.#knockoutGroupLevel > 0)
+    ) {
+      // compose() and knockout groups read the canvas right away.
+      this.#flushPdfiumText();
     }
     ctx.restore();
     this.compose();

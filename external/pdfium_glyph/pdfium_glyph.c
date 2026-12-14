@@ -145,6 +145,7 @@ typedef struct {
   int x_subpixel;
   size_t offset;     /* into arena */
   const uint8_t* ext; /* reference build only: bitmap held by the store */
+  uint8_t r, g, b, a; /* fill colour of the DrawNormalText call */
 } Glyph;
 
 static Glyph* glyphs;
@@ -155,9 +156,31 @@ static size_t arena_len, arena_cap;
 static uint8_t* out;
 static size_t out_cap;
 
+/* Glyphs of consecutive DrawNormalText calls (pdf.js showText operators with
+ * no other drawing in between) are composited together; each keeps its own
+ * fill colour. */
+static uint8_t cur_r, cur_g, cur_b, cur_a = 255;
+
+/* Pending glyph bitmaps above this size: pg_run_add asks for a flush. */
+#define ARENA_FLUSH_BYTES (8u << 20)
+
 EXPORT void pg_run_begin(void) {
   nglyphs = 0;
   arena_len = 0;
+}
+
+EXPORT void pg_set_color(int r, int g, int b, int a) {
+  cur_r = (uint8_t)r;
+  cur_g = (uint8_t)g;
+  cur_b = (uint8_t)b;
+  cur_a = (uint8_t)a;
+}
+
+static void set_glyph_color(Glyph* g) {
+  g->r = cur_r;
+  g->g = cur_g;
+  g->b = cur_b;
+  g->a = cur_a;
 }
 
 static int reserve(void** buf, size_t* cap, size_t need) {
@@ -288,9 +311,11 @@ EXPORT int pg_run_add(Face* f, int glyph_index, float a, float b, float c,
   g->pitch = e->pitch;
   g->offset = 0;
   g->ext = e->bits;
+  set_glyph_color(g);
   return 0;
 #else
-  return render_glyph(f, glyph_index, a, b, c, d, device_x, device_y);
+  int r = render_glyph(f, glyph_index, a, b, c, d, device_x, device_y);
+  return r < 0 ? r : arena_len > ARENA_FLUSH_BYTES;
 #endif
 }
 
@@ -368,6 +393,7 @@ static int render_glyph(Face* f, int glyph_index, float a, float b, float c,
     g->pitch = pitch;
     g->offset = arena_len;
     g->ext = NULL;
+    set_glyph_color(g);
     arena_len += n;
   }
 done: {
@@ -379,30 +405,47 @@ done: {
 
 static int average_rgb(const uint8_t* s) { return (s[0] + s[1] + s[2]) / 3; }
 
-/* NormalizeArgb on an ARGB bitmap of one colour: only alpha changes. */
-static void normalize_argb(uint8_t* dest, int src_alpha) {
+/* core/fxge/dib/fx_dib.h AlphaMerge (L225-227) */
+static int alpha_merge(int back, int src, int alpha) {
+  return (back * (255 - alpha) + src * alpha) / 255;
+}
+
+/* NormalizeArgb / ApplyDestAlpha / CalculateDestAlpha / ApplyAlpha, on RGBA
+ * (ImageData order) instead of PDFium's BGRA. */
+static void normalize_argb(uint8_t* dest, const Glyph* gl, int src_alpha) {
   int back_alpha = dest[3];
   if (back_alpha == 0) {
+    dest[0] = gl->r;
+    dest[1] = gl->g;
+    dest[2] = gl->b;
     dest[3] = (uint8_t)src_alpha;
   } else if (src_alpha != 0) {
-    /* CalculateDestAlpha */
-    dest[3] = (uint8_t)(back_alpha + src_alpha - back_alpha * src_alpha / 255);
+    int dest_alpha = back_alpha + src_alpha - back_alpha * src_alpha / 255;
+    int alpha = src_alpha * 255 / dest_alpha;
+    dest[0] = (uint8_t)alpha_merge(dest[0], gl->r, alpha);
+    dest[1] = (uint8_t)alpha_merge(dest[1], gl->g, alpha);
+    dest[2] = (uint8_t)alpha_merge(dest[2], gl->b, alpha);
+    dest[3] = (uint8_t)dest_alpha;
   }
 }
 
 /* DrawNormalText from GetGlyphsBBox on, LCD + normalize, ARGB bitmap,
- * fill colour (r, g, b, alpha). clip_w/clip_h = device size (clip_box_).
+ * per-glyph fill colour. clip_w/clip_h = device size (clip_box_).
  * Returns the RGBA pixels (non-premultiplied, ImageData order); res[0..3] =
  * left, top, width, height of the bitmap in device pixels. */
-EXPORT uint8_t* pg_run_finish(int r, int g, int b, int alpha, int clip_w,
-                              int clip_h) {
+EXPORT uint8_t* pg_run_finish(int clip_w, int clip_h) {
   res[0] = res[1] = res[2] = res[3] = 0;
-  if (!nglyphs) {
+  /* The batch ends here, drawn or not; its bitmaps stay readable until the
+   * next pg_run_add. */
+  const int count = nglyphs;
+  nglyphs = 0;
+  arena_len = 0;
+  if (!count) {
     return 0;
   }
   /* GetGlyphsBBox (LCD: bitmap width / 3). */
   int l = 0x7fffffff, t = 0x7fffffff, rr = -0x7fffffff, bb = -0x7fffffff;
-  for (int i = 0; i < nglyphs; i++) {
+  for (int i = 0; i < count; i++) {
     Glyph* gl = &glyphs[i];
     int x0 = gl->ox + gl->left, y0 = gl->oy - gl->top;
     int x1 = x0 + gl->width / 3, y1 = y0 + gl->rows;
@@ -425,13 +468,8 @@ EXPORT uint8_t* pg_run_finish(int r, int g, int b, int alpha, int clip_w,
     res[0] = -1;
     return 0;
   }
-  for (size_t i = 0; i < n; i += 4) {
-    out[i] = (uint8_t)r;
-    out[i + 1] = (uint8_t)g;
-    out[i + 2] = (uint8_t)b;
-    out[i + 3] = 0;
-  }
-  for (int i = 0; i < nglyphs; i++) {
+  memset(out, 0, n);
+  for (int i = 0; i < count; i++) {
     Glyph* gl = &glyphs[i];
     /* TextGlyphPos::GetOrigin({pixel_left, pixel_top}) */
     int px = gl->ox + gl->left - l, py = gl->oy - gl->top - t;
@@ -467,8 +505,8 @@ EXPORT uint8_t* pg_run_finish(int r, int g, int b, int alpha, int clip_w,
                           : average_rgb(src_scan - 2);
         }
         /* CalcAlpha(TextGammaAdjust(src_value), bgra.alpha) */
-        int src_alpha = kTextGammaAdjust[src_value] * alpha / 255;
-        normalize_argb(dest, src_alpha);
+        int src_alpha = kTextGammaAdjust[src_value] * gl->a / 255;
+        normalize_argb(dest, gl, src_alpha);
       }
     }
   }

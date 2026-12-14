@@ -91,9 +91,7 @@ class PdfiumGlyphRasterizer {
 
   #res;
 
-  // Current showText run.
-  #runColor = null;
-
+  // Glyphs added since `begin`.
   #runGlyphs = 0;
 
   constructor(instance) {
@@ -161,24 +159,33 @@ class PdfiumGlyphRasterizer {
   }
 
   /**
-   * Starts one DrawNormalText call. Returns false when the fill style is not
-   * a plain colour (the caller then draws paths, as PDFium does for
-   * patterns).
+   * Starts collecting glyphs: those of consecutive showText operators, with
+   * no other drawing in between, are composited into one bitmap and drawn
+   * with one drawImage (`finish`).
    */
-  beginRun(fillStyle) {
+  begin() {
+    this.#runGlyphs = 0;
+    this.#exports.pg_run_begin();
+  }
+
+  /**
+   * Fill colour of the following glyphs (one DrawNormalText call). Returns
+   * false when the fill style is not a plain colour; the caller then draws
+   * outlines, as PDFium does for patterns.
+   */
+  setColor(fillStyle) {
     const color = parseColor(fillStyle);
     if (!color) {
       return false;
     }
-    this.#runColor = color;
-    this.#runGlyphs = 0;
-    this.#exports.pg_run_begin();
+    this.#exports.pg_set_color(color[0], color[1], color[2], color[3]);
     return true;
   }
 
   /**
    * (a, b, c, d) = PDFium's char2device matrix (glyph space y up, device y
-   * up); (x, y) = glyph origin in device pixels.
+   * up); (x, y) = glyph origin in device pixels. Returns true when the
+   * pending glyphs should be drawn now (`finish`) to bound their memory.
    */
   addGlyph(handle, glyphIndex, a, b, c, d, x, y) {
     if (!handle.face) {
@@ -200,26 +207,23 @@ class PdfiumGlyphRasterizer {
       );
     }
     this.#runGlyphs++;
+    return r === 1;
   }
 
-  finishRun(ctx) {
-    const color = this.#runColor;
-    this.#runColor = null;
-    if (!color || this.#runGlyphs === 0) {
+  /** Draws the collected glyphs on `ctx` (device space, current clip). */
+  finish(ctx) {
+    const count = this.#runGlyphs;
+    this.#runGlyphs = 0;
+    if (count === 0) {
       return;
     }
     const { canvas } = ctx;
-    const ex = this.#exports;
-    const ptr = ex.pg_run_finish(
-      color[0],
-      color[1],
-      color[2],
-      color[3],
-      canvas.width,
-      canvas.height
+    const ptr = this.#exports.pg_run_finish(canvas.width, canvas.height);
+    const [left, top, width, height] = new Int32Array(
+      this.#heap,
+      this.#res << 2,
+      4
     );
-    const res = new Int32Array(this.#heap, this.#res << 2, 4);
-    const [left, top, width, height] = res;
     if (!ptr) {
       if (left < 0) {
         throw new Error("PDFium glyphs: out of memory for a text bitmap.");
@@ -235,8 +239,7 @@ class PdfiumGlyphRasterizer {
         Math.max(height, layer?.height ?? 0)
       );
     }
-    const layerCtx = layer.getContext("2d");
-    layerCtx.putImageData(image, 0, 0);
+    layer.getContext("2d").putImageData(image, 0, 0);
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(layer, 0, 0, width, height, left, top, width, height);
