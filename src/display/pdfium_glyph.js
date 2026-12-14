@@ -44,7 +44,9 @@ function compileModule(wasmUrl) {
 }
 
 // The standalone module imports a few WASI / emscripten functions it never
-// needs for in-memory fonts (stdio, clock); they report "nothing done".
+// needs for in-memory fonts (stdio, environment); they report "nothing
+// done". FreeType's setjmp/longjmp is built as wasm exceptions
+// (-sSUPPORT_LONGJMP=wasm), so it needs no JS helpers.
 function stubImports(module) {
   const imports = Object.create(null);
   for (const { module: mod, name, kind } of WebAssembly.Module.imports(

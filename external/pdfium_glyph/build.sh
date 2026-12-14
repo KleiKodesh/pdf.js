@@ -50,7 +50,7 @@ emcc -O2 -DFT2_BUILD_LIBRARY \
   -I"$WORK/inc" -I"$WORK/freetype/include" \
   $SRCS "$HERE/pdfium_glyph.c" \
   -o "$HERE/pdfium_glyph.wasm" \
-  --no-entry -sSTANDALONE_WASM=1 -sFILESYSTEM=0 \
+  --no-entry -sSTANDALONE_WASM=1 -sFILESYSTEM=0 -sSUPPORT_LONGJMP=wasm \
   -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=2MB -sSTACK_SIZE=256KB \
   -sEXPORTED_FUNCTIONS="$EXPORTS"
 
