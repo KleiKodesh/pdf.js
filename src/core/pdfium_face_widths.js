@@ -28,7 +28,6 @@ import {
   pdfiumGlyphImports,
   pdfiumGlyphMap,
 } from "../shared/pdfium_glyph_utils.js";
-import { warn } from "../shared/util.js";
 import { WasmLoader } from "./wasm_loader.js";
 
 const WASM_FILE = "pdfium_glyph.wasm";
@@ -73,7 +72,12 @@ async function fillPdfiumFaceWidths(context, info) {
   try {
     ex = await getExports(context);
   } catch (reason) {
-    warn(`PDFium face widths: ${WASM_FILE} failed to load: "${reason}".`);
+    // No silent fallback: the text layer then keeps pdf.js widths.
+    // eslint-disable-next-line no-console
+    console.error(
+      `PDFium glyphs: ${WASM_FILE} failed to load in the worker (face ` +
+        `widths for the text layer): "${reason}".`
+    );
     return false;
   }
   const face = ex.pg_subst_face(info.face, info.mm, info.weight, info.italic);
@@ -92,7 +96,8 @@ async function fillPdfiumFaceWidths(context, info) {
     info.widths = Array.from(widths);
     return true;
   } catch (reason) {
-    warn(`PDFium face widths: "${reason}".`);
+    // eslint-disable-next-line no-console
+    console.error(`PDFium glyphs: face widths failed: "${reason}".`);
     return false;
   } finally {
     if (face) {

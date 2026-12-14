@@ -98,10 +98,15 @@ function getFactoryUrlProp(val) {
   if (typeof val !== "string") {
     return null;
   }
-  if (val.endsWith("/")) {
-    return val;
+  if (!val.endsWith("/")) {
+    throw new Error(
+      `Invalid factory url: "${val}" must include trailing slash.`
+    );
   }
-  throw new Error(`Invalid factory url: "${val}" must include trailing slash.`);
+  // A relative url is meant from the document: resolve it here, since the
+  // worker would resolve it from its own script url (wrong folder).
+  const baseURI = globalThis.document?.baseURI;
+  return (baseURI && URL.parse(val, baseURI)?.href) || val;
 }
 
 const isRefProxy = v =>
