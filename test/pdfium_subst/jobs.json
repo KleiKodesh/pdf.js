@@ -4,7 +4,8 @@
     "pdf": "subst_fonts.pdf",
     "boxes": "boxes.json",
     "page": 0,
-    "scale": 2
+    "scale": 2,
+    "textLayer": true
   },
   {
     "name": "subst-p2-vertical",

@@ -47,6 +47,8 @@ def simple(body, desc=None, with_widths=True, extra=""):
                 more += f" /FirstChar 32 /LastChar 255 /Widths [{ws}]"
         return pdf.add(f"<< /Type /Font {body}{more} >>")
 
+    # PDFium advances such a font by its substitute face's widths.
+    make.no_widths = not (desc and with_widths)
     return make
 
 
@@ -196,14 +198,15 @@ def main():
 
     content = b""
     boxes = []
-    for i, (label, _, text) in enumerate(FONTS):
+    for i, (label, make, text) in enumerate(FONTS):
         y = TOP - i * LINE_GAP
         content += (
             f"BT /F{i} {FONT_SIZE} Tf 40 {y} Td ".encode("latin-1")
             + (hex_string(text) if label.startswith("Type0") else pdf_string(text))
             + b" Tj ET\n"
         )
-        boxes.append({"label": label, "x0": 30, "x1": 600, "y0": y - 6, "y1": y + 16})
+        boxes.append({"label": label, "x0": 30, "x1": 600, "y0": y - 6, "y1": y + 16,
+                      "noWidths": getattr(make, "no_widths", False)})
     assert TOP - len(FONTS) * LINE_GAP > 0, "page 1 is full"
     fonts = " ".join(f"/F{i} {n} 0 R" for i, n in enumerate(refs))
 

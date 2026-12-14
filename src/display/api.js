@@ -423,6 +423,7 @@ function getDocument(src = {}) {
       useSystemFonts,
       useWasm,
       useWorkerFetch,
+      usePdfiumGlyphs: !!pdfiumGlyphsWasmUrl,
       cMapUrl,
       cMapPacked,
       iccUrl,

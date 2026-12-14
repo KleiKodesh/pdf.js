@@ -47,6 +47,21 @@
         canvas.remove();
         return dataUrl;
       };
+      // The text layer's items (getTextContent) of a page, in PDF units: the
+      // baseline origin (e, f of the item transform), width and height. No
+      // text: the check needs geometry only.
+      window.textItems = async (url, page) => {
+        const doc = docs.get(url);
+        const content = await (await doc.getPage(page + 1)).getTextContent();
+        return content.items
+          .filter(item => item.str?.trim())
+          .map(item => ({
+            x: item.transform[4],
+            y: item.transform[5],
+            width: item.width,
+            height: item.height,
+          }));
+      };
       window.harnessReady = true;
     </script>
   </body>

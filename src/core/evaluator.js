@@ -86,6 +86,7 @@ import { CharCodeMap } from "./char_code_map.js";
 import { ColorSpace } from "./colorspace.js";
 import { ColorSpaceUtils } from "./colorspace_utils.js";
 import { compilePatternInfo } from "./obj_bin_transform_core.js";
+import { fillPdfiumFaceWidths } from "./pdfium_face_widths.js";
 import { getFontSubstitution } from "./font_substitutions.js";
 import { getGlyphsUnicode } from "./glyphlist.js";
 import { getMetrics } from "./metrics.js";
@@ -104,6 +105,7 @@ const DefaultPartialEvaluatorOptions = Object.freeze({
   canvasMaxAreaInBytes: -1,
   fontExtraProperties: false,
   useSystemFonts: true,
+  usePdfiumGlyphs: false,
   useWasm: true,
   useWorkerFetch: true,
   cMapUrl: null,
@@ -5184,9 +5186,29 @@ class PartialEvaluator {
       // `font.toUnicode` falls back to the encoding).
       const toUnicode = await this._readToUnicodeStream(dict);
       const substInfo = getPdfiumSubstInfo(dict, this.xref, toUnicode);
-      if (substInfo) {
-        font.pdfiumSubst = substInfo;
+      if (!substInfo) {
+        return;
       }
+      if (this.options.usePdfiumGlyphs) {
+        const substData = JSON.parse(substInfo);
+        // Without /Widths PDFium advances by the built-in face's widths:
+        // the text layer gets the same ones the canvas draws with.
+        if (await fillPdfiumFaceWidths(this, substData)) {
+          const widths = Array.isArray(font.widths)
+            ? font.widths.slice()
+            : { ...font.widths };
+          for (let code = 0; code < 256; code++) {
+            widths[code] = substData.widths[code];
+          }
+          font.widths = widths;
+          // Fonts.js scales a replacement program's glyphs to the widths
+          // (remeasure) when it draws without PDFium glyphs.
+          font.remeasure = true;
+          font.pdfiumSubst = JSON.stringify(substData);
+          return;
+        }
+      }
+      font.pdfiumSubst = substInfo;
     } catch (ex) {
       warn(`PDFium substitution data of "${font.name}": "${ex}".`);
     }

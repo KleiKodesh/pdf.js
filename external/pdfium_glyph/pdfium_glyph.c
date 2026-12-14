@@ -806,8 +806,11 @@ EXPORT int pg_glyph_width(Face* f, int glyph_index) {
      * rendered last (or on glyph store hits). */
     FT_MM_Var* var;
     if (!FT_Get_MM_Var(rec, &var)) {
-      FT_Long coords[2] = {var->axis[0].def / 65536, var->axis[1].def / 65536};
-      FT_Set_MM_Design_Coordinates(rec, 2, coords);
+      if (var->num_axis >= 2) {
+        FT_Long coords[2] = {var->axis[0].def / 65536,
+                             var->axis[1].def / 65536};
+        FT_Set_MM_Design_Coordinates(rec, 2, coords);
+      }
       FT_Done_MM_Var(lib, var);
     }
   }

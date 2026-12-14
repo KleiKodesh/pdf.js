@@ -25,6 +25,13 @@
 // character code by pg_glyph_map (simple fonts) or pg_cid_glyph (CID fonts):
 // see `addSubstFont`.
 
+import {
+  pdfiumAllCapsWidths,
+  pdfiumCharWidth,
+  pdfiumGlyphImports,
+  pdfiumGlyphMap,
+} from "../shared/pdfium_glyph_utils.js";
+
 const WASM_FILE = "pdfium_glyph.wasm";
 
 const LOAD_TIMEOUT_MS = 30000;
@@ -52,31 +59,6 @@ function compileModule(wasmUrl) {
     promise.catch(() => compiledModules.delete(url));
   }
   return promise;
-}
-
-// The standalone module imports a few WASI / emscripten functions it never
-// needs for in-memory fonts (stdio, environment); they report "nothing
-// done". FreeType's setjmp/longjmp is built as wasm exceptions
-// (-sSUPPORT_LONGJMP=wasm), so it needs no JS helpers.
-function stubImports(module) {
-  const imports = Object.create(null);
-  for (const { module: mod, name, kind } of WebAssembly.Module.imports(
-    module
-  )) {
-    if (kind !== "function") {
-      throw new Error(
-        `PDFium glyphs: unexpected ${kind} import ${mod}.${name}`
-      );
-    }
-    imports[mod] ||= Object.create(null);
-    imports[mod][name] =
-      name === "proc_exit"
-        ? code => {
-            throw new Error(`PDFium glyphs: proc_exit(${code})`);
-          }
-        : () => 0;
-  }
-  return imports;
 }
 
 function parseColor(style) {
@@ -120,7 +102,10 @@ class PdfiumGlyphRasterizer {
 
   static async create(wasmUrl) {
     const module = await compileModule(wasmUrl);
-    const instance = await WebAssembly.instantiate(module, stubImports(module));
+    const instance = await WebAssembly.instantiate(
+      module,
+      pdfiumGlyphImports(module)
+    );
     return new PdfiumGlyphRasterizer(instance);
   }
 
@@ -195,76 +180,18 @@ class PdfiumGlyphRasterizer {
       this.#faces.add(fallback);
       return handle;
     }
-    // 256 NUL-terminated glyph names (PDF names are byte strings).
-    const names = info.names ?? [];
-    let namesLength = 256;
-    for (const name of names) {
-      namesLength += name.length;
-    }
-    const namesPtr = ex.malloc(namesLength);
-    const uniPtr = ex.malloc(256 * 4);
-    const outPtr = ex.malloc(768 * 4);
-    let result = -100;
-    const glyphs = new Int32Array(768);
-    if (namesPtr && uniPtr && outPtr) {
-      const bytes = new Uint8Array(this.#heap, namesPtr, namesLength);
-      let k = 0;
-      for (let c = 0; c < 256; c++) {
-        const name = names[c] ?? "";
-        for (let j = 0; j < name.length; j++) {
-          bytes[k++] = name.charCodeAt(j) & 0xff;
-        }
-        bytes[k++] = 0;
-      }
-      new Uint32Array(this.#heap, uniPtr, 256).set(
-        info.toUni ?? new Uint32Array(256)
-      );
-      const bits =
-        (info.names ? 1 : 0) |
-        (info.toUnicodeKey ? 2 : 0) |
-        (info.tt ? 4 : 0) |
-        (info.toUnicodeStream ? 8 : 0);
-      result = ex.pg_glyph_map(
-        face,
-        fallbackFace,
-        info.flags,
-        info.enc,
-        bits,
-        namesPtr,
-        uniPtr,
-        outPtr
-      );
-      if (result === 0) {
-        glyphs.set(new Int32Array(this.#heap, outPtr, 768));
-      }
-    }
-    ex.free(namesPtr);
-    ex.free(uniPtr);
-    ex.free(outPtr);
-    if (result !== 0) {
+    let glyphs;
+    try {
+      glyphs = pdfiumGlyphMap(ex, face, fallbackFace, info);
+    } catch (reason) {
       ex.pg_face_done(face);
       ex.pg_face_done(fallbackFace);
-      throw new Error(
-        `PDFium glyphs: pg_glyph_map failed (${result}) for built-in font ` +
-          `${info.face}, flags ${info.flags}, encoding ${info.enc}`
-      );
+      throw reason;
     }
+    // Without /Widths the worker already filled in the face widths
+    // (src/core/pdfium_face_widths.js), the same ones its text layer uses.
     const widths = Int32Array.from(info.widths);
-    // CPDF_FaceBasedSimpleFont::LoadCommon (L152-171): all-caps fonts give
-    // the lower-case codes the upper-case widths.
-    if (info.flags & 0x10000) {
-      for (const [from, to] of [
-        [0x61, 0x7a],
-        [0xe0, 0xf6],
-        [0xf8, 0xfd],
-      ]) {
-        for (let i = from; i <= to; i++) {
-          if (widths[i - 32]) {
-            widths[i] = widths[i - 32];
-          }
-        }
-      }
-    }
+    pdfiumAllCapsWidths(info.flags, widths);
     const fallback = { face: fallbackFace, hinted: false, subst: null };
     const handle = {
       face,
@@ -304,21 +231,14 @@ class PdfiumGlyphRasterizer {
    */
   #charWidth(handle, code) {
     const { widths, glyphs, useFontWidth } = handle.subst;
-    // Widths are only read from the face when the font has no /Widths.
-    if (widths[code] === 0xffff && useFontWidth) {
-      const glyph = glyphs[512 + code];
-      if (glyph === 0xffff) {
-        if (code !== 32) {
-          widths[code] = this.#charWidth(handle, 32);
-        }
-      } else {
-        widths[code] = this.#exports.pg_glyph_width(handle.face, glyph);
-      }
-    }
-    if (widths[code] === 0xffff) {
-      widths[code] = 0;
-    }
-    return widths[code];
+    return pdfiumCharWidth(
+      this.#exports,
+      handle.face,
+      glyphs,
+      widths,
+      useFontWidth,
+      code
+    );
   }
 
   /**

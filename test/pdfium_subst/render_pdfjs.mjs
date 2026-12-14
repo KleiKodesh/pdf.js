@@ -68,6 +68,15 @@ page.on("pageerror", err => {
   errors.push(err.message);
 });
 await page.goto(`${base}/harness.html?wasm=${wasmDir}`);
+// Which GPU path the canvas got (CHROME_ARGS): logged, not asserted.
+console.log(
+  "GPU renderer:",
+  await page.evaluate(() => {
+    const gl = document.createElement("canvas").getContext("webgl");
+    const ext = gl?.getExtension("WEBGL_debug_renderer_info");
+    return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : "no WebGL";
+  })
+);
 await page.waitForFunction("window.harnessReady === true");
 for (const job of jobs) {
   const dataUrl = await page.evaluate(
@@ -87,6 +96,17 @@ for (const job of jobs) {
   );
   fs.writeFileSync(out, Buffer.from(dataUrl.split(",")[1], "base64"));
   console.log(`pdf.js render ${job.name} -> ${out}`);
+  if (job.textLayer && !tag) {
+    // The text layer's boxes, for text_layer_widths.py.
+    const items = await page.evaluate(
+      (url, pageIndex) => window.textItems(url, pageIndex),
+      `${base}/${job.pdf}`,
+      job.page
+    );
+    const textOut = path.join(testDir, `${job.name}.text.json`);
+    fs.writeFileSync(textOut, JSON.stringify(items));
+    console.log(`pdf.js text layer ${job.name}: ${items.length} items`);
+  }
 }
 await browser.close();
 server.close();
