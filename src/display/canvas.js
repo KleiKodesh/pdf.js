@@ -3057,7 +3057,13 @@ class CanvasGraphics {
     // One CFX_RenderDevice::DrawNormalText call per showText: fill-only text
     // in a plain colour (CPDF_RenderStatus::ProcessText).
     let pdfiumRun = false;
-    if (pdfiumGlyphs?.handle && simpleFillText) {
+    // PDFium draws fill-only, plain-colour text this way whatever
+    // `disableFontFace` says (it only concerns the browser's FontFace).
+    if (
+      pdfiumGlyphs?.handle &&
+      current.textRenderingMode === TextRenderingMode.FILL &&
+      !current.patternFill
+    ) {
       const { rasterizer } = pdfiumGlyphs;
       const pending = this.#pdfiumText;
       if (
@@ -3085,7 +3091,7 @@ class CanvasGraphics {
       }
     }
 
-    if (font.isInvalidPDFjsFont) {
+    if (font.isInvalidPDFjsFont && !pdfiumGlyphs?.handle) {
       const chars = [];
       let width = 0;
       for (const glyph of glyphs) {
@@ -3173,7 +3179,12 @@ class CanvasGraphics {
       // only controls spacing to the next glyph.
       const glyphWidth = glyph.isRotated ? glyph.width : width;
       let characterScaleX = 1;
-      if ((font.remeasure || glyph.isRotated) && glyphWidth > 0) {
+      // PDFium places each glyph at its width-based origin, unmeasured.
+      if (
+        (font.remeasure || glyph.isRotated) &&
+        glyphWidth > 0 &&
+        !pdfiumGlyphs?.handle
+      ) {
         measure ??= ctx.measureText(character);
 
         // Some standard fonts may not have the exact width: rescale per

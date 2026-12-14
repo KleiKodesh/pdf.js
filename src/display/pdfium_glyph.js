@@ -21,6 +21,8 @@
 
 const WASM_FILE = "pdfium_glyph.wasm";
 
+const LOAD_TIMEOUT_MS = 30000;
+
 // One compile per URL: the compiled code, not any document data.
 const compiledModules = new Map();
 
@@ -29,7 +31,10 @@ function compileModule(wasmUrl) {
   let promise = compiledModules.get(url);
   if (!promise) {
     promise = (async () => {
-      const response = await fetch(url);
+      // A request that never settles would hold every font (and page) back.
+      const response = await fetch(url, {
+        signal: AbortSignal.timeout(LOAD_TIMEOUT_MS),
+      });
       if (!response.ok) {
         throw new Error(
           `PDFium glyphs: fetching ${url} failed: ${response.status} ${response.statusText}`
@@ -91,6 +96,9 @@ class PdfiumGlyphRasterizer {
 
   #res;
 
+  // Glyphs whose failure was already logged ("face:glyph").
+  #loggedFailures = new Set();
+
   // Glyphs added since `begin`.
   #runGlyphs = 0;
 
@@ -148,6 +156,7 @@ class PdfiumGlyphRasterizer {
       handle.face = 0;
     }
     this.#faces.clear();
+    this.#loggedFailures.clear();
     this.#layer = null;
   }
 
@@ -202,9 +211,13 @@ class PdfiumGlyphRasterizer {
       y
     );
     if (r < 0) {
-      throw new Error(
-        `PDFium glyphs: CFX_Face::RenderGlyph failed (${r}) for glyph ${glyphIndex}`
+      // PDFium skips a glyph LoadGlyphBitmap could not make (nullptr).
+      this.#logFailure(
+        handle,
+        glyphIndex,
+        `CFX_Face::RenderGlyph failed (${r})`
       );
+      return false;
     }
     this.#runGlyphs++;
     return r === 1;
@@ -246,6 +259,17 @@ class PdfiumGlyphRasterizer {
     ctx.restore();
   }
 
+  #logFailure(handle, glyphIndex, what) {
+    const key = `${handle.face}:${glyphIndex}`;
+    if (!this.#loggedFailures.has(key)) {
+      this.#loggedFailures.add(key);
+      // eslint-disable-next-line no-console
+      console.error(
+        `PDFium glyphs: ${what} for glyph ${glyphIndex}; the glyph is not drawn.`
+      );
+    }
+  }
+
   /** CFX_Face::LoadGlyphPath as a Path2D in em units, y up; null if empty. */
   glyphPath(handle, glyphIndex) {
     if (!handle.face) {
@@ -254,9 +278,13 @@ class PdfiumGlyphRasterizer {
     const ex = this.#exports;
     const n = ex.pg_path(handle.face, glyphIndex);
     if (n < 0) {
-      throw new Error(
-        `PDFium glyphs: CFX_Face::LoadGlyphPath failed for glyph ${glyphIndex}`
+      // PDFium draws nothing for a glyph without a path.
+      this.#logFailure(
+        handle,
+        glyphIndex,
+        `CFX_Face::LoadGlyphPath failed (${n})`
       );
+      return null;
     }
     if (n === 0) {
       return null;

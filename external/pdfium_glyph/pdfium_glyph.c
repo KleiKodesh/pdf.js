@@ -524,12 +524,14 @@ EXPORT uint8_t* pg_run_finish(int clip_w, int clip_h) {
 static float* path_buf;
 static size_t path_cap;
 static int path_len;
+static int path_oom;
 static FT_Pos cur_x, cur_y;
 static const float kCoordUnit = 64 * 64.0f;
 
 static int path_push(float type, float x, float y) {
   if (!reserve((void**)&path_buf, &path_cap,
                (size_t)(path_len + 1) * 3 * sizeof(float))) {
+    path_oom = 1;
     return 0;
   }
   float* p = path_buf + (size_t)path_len * 3;
@@ -613,6 +615,7 @@ EXPORT float* pg_path_buf(void) { return path_buf; }
 EXPORT int pg_path(Face* f, int glyph_index) {
   FT_Face rec = f->face;
   path_len = 0;
+  path_oom = 0;
   cur_x = cur_y = 0;
   FT_Set_Pixel_Sizes(rec, 0, 64);
   FT_Matrix ft_matrix = {65536, 0, 0, 65536};
@@ -628,12 +631,14 @@ EXPORT int pg_path(Face* f, int glyph_index) {
     FT_Outline_Funcs funcs = {outline_move_to, outline_line_to,
                               outline_conic_to, outline_cubic_to, 0, 0};
     FT_Outline_Decompose(&rec->glyph->outline, &funcs, NULL);
-    if (!path_len) {
+    if (path_oom) {
+      ret = -2;
+    } else if (!path_len) {
       ret = 0;
     } else {
       check_empty_contour();
       path_close();
-      ret = path_len;
+      ret = path_oom ? -2 : path_len;
     }
   }
   /* CFX_Face::New sized the face 64x64; LoadGlyphPath's (0, 64) is equal. */
