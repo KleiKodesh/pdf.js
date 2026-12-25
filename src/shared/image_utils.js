@@ -27,6 +27,10 @@ function convertToRGBA(params) {
   return null;
 }
 
+/**
+ * `destIsZeroed`: the caller guarantees that `dest` is freshly allocated (all
+ * zeros), hence blank runs whose color is 0 don't need to be written.
+ */
 function convertBlackAndWhiteToRGBA({
   src,
   srcPos = 0,
@@ -35,6 +39,7 @@ function convertBlackAndWhiteToRGBA({
   height,
   nonBlackColor = 0xffffffff,
   inverseDecode = false,
+  destIsZeroed = false,
 }) {
   const black = FeatureTest.isLittleEndian ? 0xff000000 : 0x000000ff;
   const [zeroMapping, oneMapping] = inverseDecode
@@ -48,12 +53,30 @@ function convertBlackAndWhiteToRGBA({
   let destPos = 0;
 
   for (let i = 0; i < height; ++i) {
-    for (
-      const max = srcPos + widthInSource;
-      srcPos < max;
-      ++srcPos, destPos += 8
-    ) {
+    const max = srcPos + widthInSource;
+    while (srcPos < max) {
       const elem = src[srcPos];
+      // Most of a scanned page is blank: write a run of equal all-0 or all-1
+      // bytes at once, rather than pixel by pixel.
+      if (elem === 0 || elem === 255) {
+        const start = srcPos;
+        do {
+          ++srcPos;
+        } while (srcPos < max && src[srcPos] === elem);
+        const color = elem === 0 ? zeroMapping : oneMapping;
+        const end = destPos + (srcPos - start) * 8;
+        if (color !== 0 || !destIsZeroed) {
+          if (end - destPos >= 64) {
+            dest.fill(color, destPos, end);
+          } else {
+            for (let j = destPos; j < end; ++j) {
+              dest[j] = color;
+            }
+          }
+        }
+        destPos = end;
+        continue;
+      }
       dest[destPos] = zeroMapping ^ (-((elem >> 7) & 1) & xorMask);
       dest[destPos + 1] = zeroMapping ^ (-((elem >> 6) & 1) & xorMask);
       dest[destPos + 2] = zeroMapping ^ (-((elem >> 5) & 1) & xorMask);
@@ -62,6 +85,8 @@ function convertBlackAndWhiteToRGBA({
       dest[destPos + 5] = zeroMapping ^ (-((elem >> 2) & 1) & xorMask);
       dest[destPos + 6] = zeroMapping ^ (-((elem >> 1) & 1) & xorMask);
       dest[destPos + 7] = zeroMapping ^ (-(elem & 1) & xorMask);
+      ++srcPos;
+      destPos += 8;
     }
     if (widthRemainder === 0) {
       continue;

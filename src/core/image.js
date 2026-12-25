@@ -453,6 +453,7 @@ class PDFImage {
           height,
           nonBlackColor: 0,
           inverseDecode,
+          destIsZeroed: true,
         });
         return imageResizer.createImage({
           kind: ImageKind.RGBA_32BPP,
@@ -473,6 +474,7 @@ class PDFImage {
         height,
         nonBlackColor: 0,
         inverseDecode,
+        destIsZeroed: true,
       });
 
       ctx.putImageData(imgData, 0, 0);
