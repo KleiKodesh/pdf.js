@@ -846,6 +846,18 @@ class PDFDocumentProxy {
   }
 
   /**
+   * Use a storage that was there before this document was open (see
+   * `PDFStartDocument`), so nothing entered in the meantime is lost.
+   * @param {AnnotationStorage} storage
+   */
+  adoptAnnotationStorage(storage) {
+    if (Object.hasOwn(this._transport, "annotationStorage")) {
+      throw new Error("The document's annotationStorage is already in use.");
+    }
+    shadow(this._transport, "annotationStorage", storage);
+  }
+
+  /**
    * @type {object} The canvas factory instance.
    */
   get canvasFactory() {

@@ -2109,7 +2109,7 @@ class CheckboxWidgetAnnotationElement extends WidgetAnnotationElement {
     if (typeof value === "string") {
       // The value has been changed through js and set in annotationStorage.
       value = value !== "Off";
-      storage.setValue(id, { value });
+      storage.setValue(id, { value }, /* isEdit = */ false);
     }
 
     this.container.classList.add("buttonWidgetAnnotation", "checkBox");
@@ -2198,7 +2198,7 @@ class RadioButtonWidgetAnnotationElement extends WidgetAnnotationElement {
     if (typeof value === "string") {
       // The value has been changed through js and set in annotationStorage.
       value = value !== data.buttonValue;
-      storage.setValue(id, { value });
+      storage.setValue(id, { value }, /* isEdit = */ false);
     }
 
     if (value) {
@@ -2212,7 +2212,7 @@ class RadioButtonWidgetAnnotationElement extends WidgetAnnotationElement {
         data.fieldName,
         /* skipId = */ id
       )) {
-        storage.setValue(radio.id, { value: false });
+        storage.setValue(radio.id, { value: false }, /* isEdit = */ false);
       }
     }
 
@@ -2767,6 +2767,10 @@ class PopupElement {
     this.#commentButtonPosition = element._normalizePoint(
       element.commentButtonPosition
     );
+  }
+
+  get _ownerDocument() {
+    return this.#parent.div.ownerDocument;
   }
 
   renderCommentButton() {

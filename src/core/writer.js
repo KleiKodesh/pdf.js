@@ -497,8 +497,13 @@ async function writeChanges(changes, xref, buffer = []) {
   return newRefs.sort((a, b) => /* compare the refs */ a.ref.num - b.ref.num);
 }
 
+/**
+ * With `sectionOnly` the original data can be just the last bytes of the file,
+ * when `originalLength` is given.
+ */
 async function incrementalUpdate({
   originalData,
+  originalLength = originalData.length,
   xrefInfo,
   changes,
   xref = null,
@@ -535,7 +540,7 @@ async function incrementalUpdate({
   const newXref = getTrailerDict(xrefInfo, changes, useXrefStream);
   const buffer = [];
   const newRefs = await writeChanges(changes, xref, buffer);
-  let baseOffset = originalData.length;
+  let baseOffset = originalLength;
   const lastByte = originalData.at(-1);
   if (lastByte !== /* \n */ 0x0a && lastByte !== /* \r */ 0x0d) {
     // Avoid to concatenate %%EOF with an object definition
@@ -569,7 +574,7 @@ async function incrementalUpdate({
     offset = writeString(str, offset, array);
   }
 
-  return sectionOnly ? { data: array, start: originalData.length } : array;
+  return sectionOnly ? { data: array, start: originalLength } : array;
 }
 
 export {

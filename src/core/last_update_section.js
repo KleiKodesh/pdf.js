@@ -44,6 +44,11 @@ function latin1(bytes, begin, end) {
  * final startxref's xref table or stream (plus an /XRefStm inside the
  * section), its /Prev, and the previous revision's "startxref <Prev> %%EOF"
  * right before it.
+ * @param {Uint8Array} bytes - The end of the file, from `bytesStart`; with a
+ *   buffer of its own (see `Stream.makeSubStream`).
+ * @param {XRef} xref
+ * @param {number} startXRef
+ * @param {number} [bytesStart] - All offsets are in the file.
  * @returns {object|null} `{start, prev, entries, xrefStm, signed}`, or null
  *   when there is no previous revision or the structure isn't provably
  *   standard (linearized, broken, ...): the save must then append.
@@ -55,17 +60,19 @@ function latin1(bytes, begin, end) {
  *   - `signed`: the section holds a signature (/ByteRange); it must never be
  *     rewritten.
  */
-function findLastUpdateSection(bytes, xref, startXRef) {
+function findLastUpdateSection(bytes, xref, startXRef, bytesStart = 0) {
+  const fileLength = bytesStart + bytes.length;
   if (
     !Number.isInteger(startXRef) ||
     startXRef <= 0 ||
-    startXRef >= bytes.length
+    startXRef < bytesStart ||
+    startXRef >= fileLength
   ) {
     return null;
   }
   let top;
   try {
-    top = xref.readXRefSection(bytes, startXRef);
+    top = xref.readXRefSection(bytes, startXRef - bytesStart);
   } catch (ex) {
     info(`findLastUpdateSection: "${ex}".`);
     return null;
@@ -76,8 +83,9 @@ function findLastUpdateSection(bytes, xref, startXRef) {
   }
 
   // The previous revision ends with "startxref <prev> %%EOF".
+  // (`eof` and `start`: in `bytes`.)
   let eof = -1;
-  for (let i = startXRef - 5; i >= 0; i--) {
+  for (let i = startXRef - bytesStart - 5; i >= 0; i--) {
     if (
       bytes[i] === /* % */ 0x25 &&
       bytes[i + 1] === /* % */ 0x25 &&
@@ -113,10 +121,13 @@ function findLastUpdateSection(bytes, xref, startXRef) {
   // keeps pointing at it.
   const entries = top.entries;
   let xrefStm = top.dict.get("XRefStm");
-  if (Number.isInteger(xrefStm) && xrefStm >= 0 && xrefStm < bytes.length) {
-    if (xrefStm >= start) {
+  if (Number.isInteger(xrefStm) && xrefStm >= 0 && xrefStm < fileLength) {
+    if (xrefStm >= bytesStart + start) {
       try {
-        const stmEntries = xref.readXRefSection(bytes, xrefStm).entries;
+        const stmEntries = xref.readXRefSection(
+          bytes,
+          xrefStm - bytesStart
+        ).entries;
         // As when loading: the table's entries win over the stream's.
         stmEntries.forEach((entry, num) => {
           entries[num] ??= entry;
@@ -134,7 +145,7 @@ function findLastUpdateSection(bytes, xref, startXRef) {
   const signed = new RegExp(`/ByteRange${WHITESPACE}*\\[`).test(
     latin1(bytes, start, bytes.length)
   );
-  return { start, prev, entries, xrefStm, signed };
+  return { start: bytesStart + start, prev, entries, xrefStm, signed };
 }
 
 /**

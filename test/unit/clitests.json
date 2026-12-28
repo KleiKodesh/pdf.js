@@ -15,6 +15,7 @@
     "catalog_spec.js",
     "cff_parser_spec.js",
     "char_code_map_spec.js",
+    "chunked_stream_spec.js",
     "cmap_spec.js",
     "colorspace_spec.js",
     "core_utils_spec.js",

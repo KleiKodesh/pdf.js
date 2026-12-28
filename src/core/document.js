@@ -392,7 +392,9 @@ class Page {
     );
 
     const pageDict = this.pageDict;
-    const annotationsArray = this.annotations.filter(
+    // With random access the list may not have been received yet.
+    const pageAnnotations = await this.pdfManager.ensure(this, "annotations");
+    const annotationsArray = pageAnnotations.filter(
       a => !(a instanceof Ref && deletedAnnotations.has(a))
     );
     const newData = await AnnotationFactory.saveNewAnnotations(
@@ -431,21 +433,30 @@ class Page {
     // in case of interactive form fields.
     const annotations = await this._parsedAnnotations;
 
-    const promises = [];
-    for (const annotation of annotations) {
-      promises.push(
-        annotation
-          .save(partialEvaluator, task, annotationStorage, changes)
-          .catch(reason => {
-            warn(
-              "save - ignoring annotation data during " +
-                `"${task.name}" task: "${reason}".`
-            );
-            return null;
-          })
-      );
-    }
-    return Promise.all(promises);
+    const saveOne = async annotation => {
+      while (true) {
+        try {
+          return await annotation.save(
+            partialEvaluator,
+            task,
+            annotationStorage,
+            changes
+          );
+        } catch (reason) {
+          if (reason instanceof MissingDataException) {
+            // Random access: get the bytes and save it again, never drop it.
+            await this.pdfManager.requestRange(reason.begin, reason.end);
+            continue;
+          }
+          warn(
+            "save - ignoring annotation data during " +
+              `"${task.name}" task: "${reason}".`
+          );
+          return null;
+        }
+      }
+    };
+    return Promise.all(annotations.map(saveOne));
   }
 
   async flattenAnnotations(handler, task, options) {

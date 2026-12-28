@@ -116,8 +116,11 @@ class AnnotationStorage {
    * Set the value for a given key
    * @param {string} key
    * @param {object} value
+   * @param {boolean} [isEdit] - False for a value that only drawing the
+   *   document stores (e.g. the unchecked radio buttons of a group): it's not
+   *   an edit, hence the document isn't modified.
    */
-  setValue(key, value) {
+  setValue(key, value, isEdit = true) {
     const obj = this.#storage.get(key);
     let modified = false;
     if (obj !== undefined) {
@@ -131,7 +134,7 @@ class AnnotationStorage {
       modified = true;
       this.#storage.set(key, value);
     }
-    if (modified) {
+    if (modified && isEdit) {
       this.#setModified();
     }
 
@@ -152,6 +155,13 @@ class AnnotationStorage {
 
   get size() {
     return this.#storage.size;
+  }
+
+  /**
+   * @type {boolean} Whether there are edits that haven't been saved.
+   */
+  get modified() {
+    return this.#modified;
   }
 
   #setModified() {

@@ -56,6 +56,9 @@ import { XfaLayerBuilder } from "./xfa_layer_builder.js";
 /**
  * @typedef {object} PDFPageViewOptions
  * @property {HTMLDivElement} [container] - The viewer element.
+ * @property {HTMLDocument} [ownerDocument] - The document the page belongs to,
+ *   when there is no `container`.
+ * @property {() => void} [onResize] - Called when the size of the page changes.
  * @property {EventBus} eventBus - The application event bus.
  * @property {number} id - The page unique ID (normally its number).
  * @property {number} [scale] - The page scale display.
@@ -173,6 +176,8 @@ class PDFPageView extends BasePDFPageView {
 
   #sfy = [1, 1];
 
+  #onResize = null;
+
   #roundX = 1;
 
   #roundY = 1;
@@ -237,7 +242,12 @@ class PDFPageView extends BasePDFPageView {
     this.detailView = null;
 
     // The page is drawn in the window the viewer element belongs to.
-    const div = (container?.ownerDocument ?? document).createElement("div");
+    const div = (
+      container?.ownerDocument ??
+      options.ownerDocument ??
+      document
+    ).createElement("div");
+    this.#onResize = options.onResize ?? null;
     div.className = "page";
     div.setAttribute("data-page-number", this.id);
     div.setAttribute("role", "region");
@@ -252,6 +262,8 @@ class PDFPageView extends BasePDFPageView {
   clone(id) {
     const clone = new PDFPageView({
       container: null,
+      ownerDocument: this.div.ownerDocument,
+      onResize: this.#onResize,
       eventBus: this.eventBus,
       pagesColors: this.pageColors,
       renderingQueue: this.renderingQueue,
@@ -276,6 +288,15 @@ class PDFPageView extends BasePDFPageView {
     });
     clone.setPdfPage(this.pdfPage.clone(id - 1));
     return clone;
+  }
+
+  /** The size the page has in the browser (see `setLayerDimensions`). */
+  get cssWidth() {
+    return floorToDivide(this.viewport.width, this.#roundX);
+  }
+
+  get cssHeight() {
+    return floorToDivide(this.viewport.height, this.#roundY);
   }
 
   #addLayer(div, name) {
@@ -880,6 +901,7 @@ class PDFPageView extends BasePDFPageView {
     }
     this.#sfx = sfx;
     this.#sfy = sfy;
+    this.#onResize?.();
   }
 
   /**

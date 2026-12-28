@@ -109,6 +109,11 @@ class TextLayerBuilder {
     }
   }
 
+  /** The text the layer was built from, once it is done (else null). */
+  get textContent() {
+    return this.#renderingDone ? (this.#textLayer?.textContent ?? null) : null;
+  }
+
   /**
    * Renders the text layer.
    * @param {TextLayerBuilderRenderOptions} options

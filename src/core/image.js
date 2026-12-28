@@ -1370,6 +1370,11 @@ class PDFImage {
     }
     ctx.putImageData(imgData, 0, 0);
     const bitmap = canvas.transferToImageBitmap();
+    if (kind !== ImageKind.RGBA_32BPP) {
+      // Free the unpacked pixels now (a scanned page: 84 MB), a garbage
+      // collection can be a long time away.
+      imgData.data.buffer.transfer(0);
+    }
 
     return {
       data: null,

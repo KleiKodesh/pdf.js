@@ -45,6 +45,7 @@ import {
   version,
 } from "pdfjs-lib";
 import {
+  binarySearchFirstItem,
   DEFAULT_SCALE,
   DEFAULT_SCALE_DELTA,
   DEFAULT_SCALE_VALUE,
@@ -78,6 +79,11 @@ import { SimpleLinkService } from "./pdf_link_service.js";
 // Each cached page holds a rendered canvas (~10 MB for an A4 page at 1.5x
 // devicePixelRatio); the cache still grows to 2 * visiblePages + 1 as needed.
 const DEFAULT_CACHE_SIZE = 3;
+
+// Pages kept in the DOM on each side of the view, and how near its edge the
+// view may come before the window moves (see `#hasPageWindow`).
+const PAGE_WINDOW_SIZE = 8;
+const PAGE_WINDOW_MARGIN = 3;
 
 const PagesCountLimit = {
   FORCE_SCROLL_MODE_PAGE: 10000,
@@ -306,6 +312,10 @@ class PDFViewer {
   #resizeObserver = new ResizeObserver(this.#resizeObserverCallback.bind(this));
 
   #scrollModePageState = null;
+
+  #pageWindow = null;
+
+  #waitingEditorMode = null;
 
   #scaleTimeoutId = null;
 
@@ -680,6 +690,23 @@ class PDFViewer {
       return;
     }
     this.#setScale(val, { noScroll: false });
+  }
+
+  /**
+   * A preset (e.g. "page-width") at the scale it had before: computed anew it
+   * depends on the page that is current, and pages can differ in size. The
+   * position isn't changed.
+   * @param {string} scaleValue
+   * @param {number} scale
+   */
+  restorePresetScale(scaleValue, scale) {
+    if (!this.pdfDocument) {
+      return;
+    }
+    this.#setScaleUpdatePages(scale, scaleValue, {
+      noScroll: true,
+      preset: true,
+    });
   }
 
   /**
@@ -1124,8 +1151,6 @@ class PDFViewer {
           }
         }
 
-        const viewerElement =
-          this._scrollMode === ScrollMode.PAGE ? null : viewer;
         const scale = this.currentScale;
         const viewport = firstPdfPage.getViewport({
           scale: scale * PixelsPerInch.PDF_TO_CSS_UNITS,
@@ -1165,7 +1190,13 @@ class PDFViewer {
 
         for (let pageNum = 1; pageNum <= pagesCount; ++pageNum) {
           const pageView = new PDFPageView({
-            container: viewerElement,
+            container: null, // Attached below.
+            ownerDocument: this.container.ownerDocument,
+            onResize: () => {
+              if (this.#pageWindow) {
+                this.#pageWindow.starts = null;
+              }
+            },
             eventBus,
             id: pageNum,
             scale,
@@ -1203,8 +1234,8 @@ class PDFViewer {
         if (this._scrollMode === ScrollMode.PAGE) {
           // Ensure that the current page becomes visible on document load.
           this.#ensurePageViewVisible();
-        } else if (this._spreadMode !== SpreadMode.NONE) {
-          this._updateSpreadMode();
+        } else {
+          this.#attachPages(this._currentPageNumber - 1);
         }
 
         eventBus.on(
@@ -1352,16 +1383,15 @@ class PDFViewer {
         this._scrollMode === ScrollMode.PAGE ? null : this.viewer;
       if (viewerElement) {
         this.#annotationEditorUIManager?.startUpdatePages();
-        const fragment = this.container.ownerDocument.createDocumentFragment();
         for (let i = 0, ii = this.#savedPageViews.length; i < ii; i++) {
-          const page = this.#savedPageViews[i];
-          page.updatePageNumber(i + 1);
-          fragment.append(page.div);
+          this.#savedPageViews[i].updatePageNumber(i + 1);
         }
-        viewerElement.replaceChildren(fragment);
         this.#annotationEditorUIManager?.endUpdatePages();
       }
       this._pages = this.#savedPageViews;
+      if (viewerElement) {
+        this.#attachPagesInPlace();
+      }
       this.#savedPageViews = null;
       return;
     }
@@ -1415,11 +1445,7 @@ class PDFViewer {
     const viewerElement =
       this._scrollMode === ScrollMode.PAGE ? null : this.viewer;
     if (viewerElement) {
-      const fragment = this.container.ownerDocument.createDocumentFragment();
-      for (const { div } of newPages) {
-        fragment.append(div);
-      }
-      viewerElement.replaceChildren(fragment);
+      this.#attachPagesInPlace();
     }
 
     setTimeout(() => {
@@ -1476,6 +1502,7 @@ class PDFViewer {
     this.#eventAC?.abort();
     this.#eventAC = null;
 
+    this.#pageWindow = null;
     // Remove the pages from the DOM...
     this.viewer.textContent = "";
     // ... and reset the Scroll mode CSS class(es) afterwards.
@@ -1490,6 +1517,243 @@ class PDFViewer {
     this.#cleanupSwitchAnnotationEditorMode();
   }
 
+  /**
+   * Only the pages near the view are in the DOM, between two empty blocks as
+   * large as the pages left out: the browser would otherwise style and lay out
+   * every page of the document each time one of them changes. (With wrapped
+   * scrolling the browser decides which pages share a row: they are all there.)
+   */
+  get #hasPageWindow() {
+    return (
+      this._scrollMode === ScrollMode.VERTICAL ||
+      this._scrollMode === ScrollMode.HORIZONTAL
+    );
+  }
+
+  /** The row (a page, or a spread) that the page at `index` is in. */
+  #getRow(index) {
+    switch (this._spreadMode) {
+      case SpreadMode.ODD:
+        return index >> 1;
+      case SpreadMode.EVEN:
+        return (index + 1) >> 1;
+    }
+    return index;
+  }
+
+  /** The pages of a row: the index of the first one, and after the last one. */
+  #getRowPages(row) {
+    const { length } = this._pages;
+    switch (this._spreadMode) {
+      case SpreadMode.ODD:
+        return [2 * row, Math.min(2 * row + 2, length)];
+      case SpreadMode.EVEN:
+        return [Math.max(2 * row - 1, 0), Math.min(2 * row + 1, length)];
+    }
+    return [row, row + 1];
+  }
+
+  #createRow(row) {
+    const [start, end] = this.#getRowPages(row);
+    if (this._spreadMode === SpreadMode.NONE) {
+      return this._pages[start].div;
+    }
+    const spread = this.container.ownerDocument.createElement("div");
+    spread.className = "spread";
+    for (let i = start; i < end; i++) {
+      spread.append(this._pages[i].div);
+    }
+    return spread;
+  }
+
+  /** Where each row starts, from the start of the first one; then the end. */
+  #getRowStarts() {
+    const state = this.#pageWindow;
+    if (state.starts) {
+      return state.starts;
+    }
+    const pages = this._pages,
+      { horizontal, gapX, gapY, rowCount } = state,
+      starts = new Float64Array(rowCount + 1);
+    let maxHeight = 0;
+    for (let row = 0; row < rowCount; row++) {
+      const [start, end] = this.#getRowPages(row);
+      let width = 0,
+        height = 0;
+      for (let i = start; i < end; i++) {
+        height = Math.max(height, pages[i].cssHeight + gapY);
+        if (horizontal) {
+          width += pages[i].cssWidth + gapX;
+        }
+      }
+      maxHeight = Math.max(maxHeight, height);
+      starts[row + 1] = starts[row] + (horizontal ? width : height);
+    }
+    state.maxHeight = maxHeight;
+    return (state.starts = starts);
+  }
+
+  /** Put the pages, or those near `index` (default: the view), in the DOM. */
+  #attachPages(index = -1) {
+    const { viewer } = this,
+      { ownerDocument } = this.container,
+      pagesCount = this._pages.length,
+      rowCount = pagesCount && this.#getRow(pagesCount - 1) + 1;
+    this.#pageWindow = null;
+    if (!this.#hasPageWindow || rowCount === 0) {
+      const fragment = ownerDocument.createDocumentFragment();
+      for (let row = 0; row < rowCount; row++) {
+        fragment.append(this.#createRow(row));
+      }
+      viewer.replaceChildren(fragment);
+      return;
+    }
+    const horizontal = this._scrollMode === ScrollMode.HORIZONTAL;
+    const before = ownerDocument.createElement("div"),
+      after = ownerDocument.createElement("div"),
+      firstRow = this.#createRow(0);
+    if (horizontal) {
+      for (const { style } of [before, after]) {
+        style.display = "inline-block";
+        style.verticalAlign = "middle";
+      }
+    }
+    viewer.replaceChildren(before, firstRow, after);
+
+    const style = ownerDocument.defaultView.getComputedStyle(
+      this._pages[0].div
+    );
+    const px = name => parseFloat(style[name]) || 0;
+    const marginTop = px("marginTop"),
+      marginBottom = px("marginBottom");
+    this.#pageWindow = {
+      horizontal,
+      before,
+      after,
+      rows: new Map([[0, firstRow]]),
+      rowCount,
+      first: 0,
+      last: 0,
+      starts: null,
+      maxHeight: 0,
+      // What a page takes besides its content: the borders and the margins,
+      // which collapse only between the pages of a plain vertical column.
+      gapX:
+        px("borderLeftWidth") +
+        px("borderRightWidth") +
+        px("marginLeft") +
+        px("marginRight"),
+      gapY:
+        px("borderTopWidth") +
+        px("borderBottomWidth") +
+        (horizontal || this._spreadMode !== SpreadMode.NONE
+          ? marginTop + marginBottom
+          : Math.max(marginTop, marginBottom, 0) +
+            Math.min(marginTop, marginBottom, 0)),
+    };
+    this.#updatePageWindow(index);
+  }
+
+  /** After the pages changed: the view stays at the same offset. */
+  #attachPagesInPlace() {
+    const { container } = this,
+      { scrollLeft, scrollTop } = container;
+    this.#attachPages(
+      MathClamp(this._currentPageNumber, 1, this._pages.length) - 1
+    );
+    container.scrollLeft = scrollLeft;
+    container.scrollTop = scrollTop;
+    this.#updatePageWindow();
+  }
+
+  /** Move the window to the page at `index` (default: the view), if needed. */
+  #updatePageWindow(index = -1) {
+    const state = this.#pageWindow;
+    if (!state) {
+      return;
+    }
+    const { horizontal, rows } = state,
+      end = state.rowCount - 1,
+      resized = !state.starts,
+      starts = this.#getRowStarts();
+    let from, to;
+    if (index >= 0) {
+      from = to = this.#getRow(index);
+    } else {
+      const { scrollLeft, scrollTop, clientWidth, clientHeight } =
+        this.container;
+      // From right to left `scrollLeft` counts down from zero.
+      const start = horizontal ? Math.abs(scrollLeft) : scrollTop;
+      const rowAt = position =>
+        MathClamp(binarySearchFirstItem(starts, x => x > position) - 1, 0, end);
+      from = rowAt(start);
+      to = rowAt(start + (horizontal ? clientWidth : clientHeight));
+    }
+    let { first, last } = state;
+    if (
+      (from - PAGE_WINDOW_MARGIN < first && first > 0) ||
+      (to + PAGE_WINDOW_MARGIN > last && last < end) ||
+      // It grew for a selection, see below.
+      from - first > 3 * PAGE_WINDOW_SIZE ||
+      last - to > 3 * PAGE_WINDOW_SIZE
+    ) {
+      first = Math.max(0, from - PAGE_WINDOW_SIZE);
+      last = Math.min(end, to + PAGE_WINDOW_SIZE);
+      if (this.#isSelectionInWindow()) {
+        // Pages with selected text stay, else the selection would be lost.
+        first = Math.min(first, state.first);
+        last = Math.max(last, state.last);
+      }
+    }
+    if (!resized && first === state.first && last === state.last) {
+      return;
+    }
+
+    for (const [row, div] of rows) {
+      if (row < first || row > last) {
+        div.remove();
+        rows.delete(row);
+      }
+    }
+    const { ownerDocument } = this.container;
+    const above = ownerDocument.createDocumentFragment(),
+      below = ownerDocument.createDocumentFragment();
+    for (let row = first; row <= last; row++) {
+      if (rows.has(row)) {
+        continue;
+      }
+      const div = this.#createRow(row);
+      rows.set(row, div);
+      (row < state.first ? above : below).append(div);
+    }
+    state.before.after(above);
+    state.after.before(below);
+    state.first = first;
+    state.last = last;
+    for (const [{ style }, size] of [
+      [state.before, starts[first]],
+      [state.after, starts[end + 1] - starts[last + 1]],
+    ]) {
+      if (horizontal) {
+        style.width = `${size}px`;
+        // As high as the highest page, so the others stay where they are.
+        style.height = `${state.maxHeight}px`;
+      } else {
+        style.height = `${size}px`;
+      }
+    }
+  }
+
+  #isSelectionInWindow() {
+    const selection = this.container.ownerDocument.getSelection();
+    return (
+      !!selection &&
+      !selection.isCollapsed &&
+      (this.viewer.contains(selection.anchorNode) ||
+        this.viewer.contains(selection.focusNode))
+    );
+  }
+
   #ensurePageViewVisible() {
     if (this._scrollMode !== ScrollMode.PAGE) {
       throw new Error("#ensurePageViewVisible: Invalid scrollMode value.");
@@ -1497,6 +1761,7 @@ class PDFViewer {
     const pageNumber = this._currentPageNumber,
       state = this.#scrollModePageState,
       viewer = this.viewer;
+    this.#pageWindow = null;
 
     // Pause translation when inserting the new page in the DOM.
     this.l10n.pause();
@@ -1556,20 +1821,28 @@ class PDFViewer {
     state.previousPageNumber = pageNumber;
   }
 
-  _scrollUpdate() {
-    if (this.pagesCount === 0) {
-      return;
-    }
-
-    // A jump of more than one viewport height in a single update (dragging
-    // the scrollbar to a distant page) cancels the renders still in progress
-    // for pages that are no longer visible, so the target page doesn't share
-    // the main thread with them and shows up sooner.
+  /**
+   * A jump of more than one viewport height in a single update (dragging the
+   * scrollbar to a distant page) cancels the renders still in progress for
+   * pages that are no longer visible, so the target page doesn't share the
+   * main thread with them and shows up sooner.
+   */
+  #cancelRenderingAfterJump() {
     const { scrollTop, clientHeight } = this.container;
     if (Math.abs(scrollTop - this.#lastScrollTop) > clientHeight) {
       this._cancelRendering();
     }
     this.#lastScrollTop = scrollTop;
+  }
+
+  _scrollUpdate() {
+    if (this.pagesCount === 0) {
+      return;
+    }
+    // At once, not with the delayed `update`: the pages show as they pass.
+    this.#updatePageWindow();
+
+    this.#cancelRenderingAfterJump();
 
     if (this.#scrollTimeoutId) {
       clearTimeout(this.#scrollTimeoutId);
@@ -1596,6 +1869,7 @@ class PDFViewer {
       // even if the current position doesn't change when the page is scrolled.
       this.update();
     }
+    this.#updatePageWindow(id - 1);
 
     if (!pageSpot && !this.isInPresentationMode) {
       const left = div.offsetLeft + div.clientLeft,
@@ -1610,6 +1884,9 @@ class PDFViewer {
       }
     }
     scrollIntoView(div, pageSpot);
+    // Now, not at the scroll event: by then the target page is being drawn, and
+    // would be cancelled and drawn again.
+    this.#cancelRenderingAfterJump();
 
     // Ensure that the correct *initial* document position is set, when any
     // OpenParameters are used, for documents with non-default Scroll/Spread
@@ -2192,11 +2469,18 @@ class PDFViewer {
   }
 
   _getVisiblePages() {
-    const views =
-        this._scrollMode === ScrollMode.PAGE
-          ? this.#scrollModePageState.pages
-          : this._pages,
-      horizontal = this._scrollMode === ScrollMode.HORIZONTAL,
+    this.#updatePageWindow();
+    let views = this._pages;
+    if (this._scrollMode === ScrollMode.PAGE) {
+      views = this.#scrollModePageState.pages;
+    } else if (this.#pageWindow) {
+      const { first, last } = this.#pageWindow;
+      views = views.slice(
+        this.#getRowPages(first)[0],
+        this.#getRowPages(last)[1]
+      );
+    }
+    const horizontal = this._scrollMode === ScrollMode.HORIZONTAL,
       rtl = horizontal && this._isContainerRtl;
 
     return getVisibleElements({
@@ -2473,7 +2757,12 @@ class PDFViewer {
 
     if (scrollMode === ScrollMode.PAGE) {
       this.#ensurePageViewVisible();
-    } else if (this._previousScrollMode === ScrollMode.PAGE) {
+    } else if (
+      this._previousScrollMode === ScrollMode.PAGE ||
+      this.#hasPageWindow !== !!this.#pageWindow ||
+      (this.#pageWindow &&
+        this.#pageWindow.horizontal !== (scrollMode === ScrollMode.HORIZONTAL))
+    ) {
       // Ensure that the current spreadMode is still applied correctly when
       // the *previous* scrollMode was `ScrollMode.PAGE`.
       this._updateSpreadMode();
@@ -2527,36 +2816,12 @@ class PDFViewer {
     if (!this.pdfDocument) {
       return;
     }
-    const viewer = this.viewer,
-      pages = this._pages;
-
     if (this._scrollMode === ScrollMode.PAGE) {
       this.#ensurePageViewVisible();
     } else {
       // Pause translation when updating the spread mode in the DOM.
       this.l10n.pause();
-      // Temporarily remove all the pages from the DOM.
-      viewer.textContent = "";
-
-      if (this._spreadMode === SpreadMode.NONE) {
-        for (const pageView of this._pages) {
-          viewer.append(pageView.div);
-        }
-      } else {
-        const parity = this._spreadMode - 1;
-        let spread = null;
-        for (let i = 0, ii = pages.length; i < ii; ++i) {
-          if (spread === null) {
-            spread = this.container.ownerDocument.createElement("div");
-            spread.className = "spread";
-            viewer.append(spread);
-          } else if (i % 2 === parity) {
-            spread = spread.cloneNode(false);
-            viewer.append(spread);
-          }
-          spread.append(pages[i].div);
-        }
-      }
+      this.#attachPages((pageNumber ?? this._currentPageNumber) - 1);
       this.l10n.resume();
     }
 
@@ -2848,6 +3113,7 @@ class PDFViewer {
     if (!this.#annotationEditorUIManager) {
       throw new Error(`The AnnotationEditor is not enabled.`);
     }
+    this.#waitingEditorMode = null;
     if (this.#annotationEditorMode === mode) {
       return; // The AnnotationEditor mode didn't change.
     }
@@ -2855,6 +3121,28 @@ class PDFViewer {
       throw new Error(`Invalid AnnotationEditor mode: ${mode}`);
     }
     if (!this.pdfDocument) {
+      return;
+    }
+    const { opening } = this.pdfDocument;
+    if (opening) {
+      // A stand-in (`PDFStartDocument`): what is edited must be in the real
+      // document, so the mode is switched when that is here.
+      const waiting = (this.#waitingEditorMode = {
+        mode,
+        editId,
+        isFromKeyboard,
+        mustEnterInEditMode,
+        editComment,
+      });
+      const startDocument = this.pdfDocument;
+      opening.then(() => {
+        if (
+          waiting === this.#waitingEditorMode &&
+          startDocument === this.pdfDocument
+        ) {
+          this.annotationEditorMode = waiting;
+        }
+      });
       return;
     }
     this.#preloadEditingData(mode);

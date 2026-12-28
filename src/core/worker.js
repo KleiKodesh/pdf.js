@@ -34,6 +34,7 @@ import { LocalPdfManager, NetworkPdfManager } from "./pdf_manager.js";
 import { MessageHandler, wrapReason } from "../shared/message_handler.js";
 import { AnnotationFactory } from "./annotation.js";
 import { clearGlobalCaches } from "./cleanup_helper.js";
+import { ObjectLoader } from "./object_loader.js";
 import { PDFWorkerStream } from "./worker_stream.js";
 import { stringToPDFString } from "./string_utils.js";
 import { StructTreeRoot } from "./struct_tree.js";
@@ -396,7 +397,7 @@ class WorkerMessageHandler {
           openPdfManagers.set(docId, newPdfManager);
 
           pdfManager.requestLoadedStream(/* noFetch = */ true).then(stream => {
-            handler.send("DataLoaded", { length: stream.bytes.byteLength });
+            handler.send("DataLoaded", { length: stream.end });
           }, noopFn); // Avoid errors if document loading was terminated.
         })
         .then(pdfManagerReady, onFailure);
@@ -669,7 +670,7 @@ class WorkerMessageHandler {
 
     handler.on("GetData", async function () {
       const stream = await pdfManager.requestLoadedStream();
-      return stream.bytes;
+      return stream.getByteRange(0, stream.end);
     });
 
     handler.on("GetAnnotations", function ({ pageIndex, intent }) {
@@ -1080,16 +1081,17 @@ class WorkerMessageHandler {
         : null;
       const [stream, acroForm, acroFormRef, startXRef, xref, _structTreeRoot] =
         await Promise.all(globalPromises);
+      const fileLength = stream.end;
       // Nothing changed: the file as it is (`sectionOnly`: nothing to write).
       const unchanged = () =>
         sectionOnly
           ? {
               data: new Uint8Array(0),
-              start: stream.bytes.length,
-              length: stream.bytes.length,
+              start: fileLength,
+              length: fileLength,
               anchor: new Uint8Array(0),
             }
-          : stream.bytes;
+          : stream.getByteRange(0, fileLength);
 
       if (
         (typeof PDFJSDev === "undefined" ||
@@ -1233,6 +1235,15 @@ class WorkerMessageHandler {
         hasAcroForm &&
         changes.values().some(ref => ref.needAppearances);
 
+      // Read synchronously below and by the writer; with random access they may
+      // not have been received yet.
+      if (hasAcroForm) {
+        await ObjectLoader.load(keptAcroForm, ["XFA"], xref);
+      }
+      if (xref.trailer) {
+        await ObjectLoader.load(xref.trailer, ["Info"], xref);
+      }
+
       const xfa = (hasAcroForm && keptAcroForm.get("XFA")) || null;
       let xfaDatasetsRef = null;
       let hasXfaDatasetsEntry = false;
@@ -1243,7 +1254,9 @@ class WorkerMessageHandler {
             hasXfaDatasetsEntry = true;
           }
         }
-        if (xfaDatasetsRef === null) {
+        // Without a "datasets" entry a normal form has no XFA data to update,
+        // its values are in the AcroForm; only a pure XFA form gets a new one.
+        if (xfaDatasetsRef === null && isPureXfa) {
           xfaDatasetsRef = xref.getNewTemporaryRef();
         }
       } else if (xfa) {
@@ -1276,10 +1289,14 @@ class WorkerMessageHandler {
         };
       }
 
-      let originalData = stream.bytes;
-      if (sparse && Number.isInteger(startXRef)) {
-        await ensureBytes(startXRef, stream.bytes.length);
-      }
+      // `sparse`: only the end of the file is read, a copy of its bytes from
+      // `begin`.
+      const readTail = async begin => {
+        await ensureBytes(begin, fileLength);
+        return stream.getByteRange(begin, fileLength).slice();
+      };
+      let originalData = sparse ? null : stream.getByteRange(0, fileLength);
+      let originalLength = fileLength;
       if (mergeIntoLastUpdate && newXrefInfo.startXRef !== undefined) {
         // Write the last update section again, with this save's changes,
         // instead of appending one more section. A signed section is never
@@ -1291,26 +1308,27 @@ class WorkerMessageHandler {
           );
         let section = null;
         if (!sparse) {
-          section = findLastUpdateSection(stream.bytes, xref, startXRef);
-        } else {
-          // Unread bytes are zeros: read back from the xref a window at a
-          // time, and take the section only when all of it was read (its
-          // start inside the window), while there is a previous revision.
+          section = findLastUpdateSection(originalData, xref, startXRef);
+        } else if (startXRef > 0 && startXRef < fileLength) {
+          // Read back from the xref a window at a time, until the section
+          // starts in it, while there is a previous revision.
           let hasPrev = false;
           try {
             hasPrev = Number.isInteger(
-              xref.readXRefSection(stream.bytes, startXRef).dict.get("Prev")
+              xref
+                .readXRefSection(await readTail(startXRef), 0)
+                .dict.get("Prev")
             );
           } catch {}
           for (let w = 1 << 18; hasPrev; w *= 2) {
             const from = Math.max(0, startXRef - w);
-            await ensureBytes(from, startXRef);
-            const found = findLastUpdateSection(stream.bytes, xref, startXRef);
-            if (found && found.start >= from) {
-              section = found;
-              break;
-            }
-            if (from === 0) {
+            section = findLastUpdateSection(
+              await readTail(from),
+              xref,
+              startXRef,
+              from
+            );
+            if (section || from === 0) {
               break;
             }
           }
@@ -1328,7 +1346,8 @@ class WorkerMessageHandler {
             for (const [ref, value] of sectionChanges) {
               changes.put(ref, value);
             }
-            originalData = stream.bytes.subarray(0, section.start);
+            originalLength = section.start;
+            originalData &&= originalData.subarray(0, originalLength);
             newXrefInfo.startXRef = section.prev;
             newXrefInfo.xrefStm = section.xrefStm;
           } catch (ex) {
@@ -1339,14 +1358,16 @@ class WorkerMessageHandler {
 
       if (sparse) {
         // The anchor: the bytes right before the section start.
-        await ensureBytes(originalData.length - 64, originalData.length);
+        await ensureBytes(originalLength - 64, originalLength);
+        originalData = stream.getByteRange(originalLength - 64, originalLength);
       }
       return incrementalUpdate({
         originalData,
+        originalLength,
         xrefInfo: newXrefInfo,
         changes,
         xref,
-        hasXfa: !!xfa,
+        hasXfa: !!xfaDatasetsRef,
         xfaDatasetsRef,
         hasXfaDatasetsEntry,
         needAppearances,
@@ -1361,13 +1382,12 @@ class WorkerMessageHandler {
           sectionOnly
             ? {
                 ...result,
-                length: stream.bytes.length,
+                length: fileLength,
                 // The loaded bytes right before `start`: a writer checks
                 // them on disk before it writes the section there.
-                anchor: stream.bytes.slice(
-                  Math.max(0, result.start - 64),
-                  result.start
-                ),
+                anchor: stream
+                  .getByteRange(result.start - 64, result.start)
+                  .slice(),
               }
             : result
         )

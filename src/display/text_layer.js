@@ -95,6 +95,10 @@ class TextLayer {
 
   #textDivs = [];
 
+  #items = [];
+
+  #styles = {};
+
   #transform = null;
 
   static #canvasContexts = new Map();
@@ -215,6 +219,8 @@ class TextLayer {
         }
         this.#lang ??= value.lang;
         Object.assign(this.#styleCache, value.styles);
+        Object.assign(this.#styles, value.styles);
+        this.#items.push(...value.items);
         const fontsPromise = this.#loadFonts(value.styles);
         if (fontsPromise) {
           // Cancellation should also interrupt the wait for fonts.
@@ -308,6 +314,17 @@ class TextLayer {
       promises.push(font.promise);
     }
     return promises.length ? Promise.all(promises) : null;
+  }
+
+  /**
+   * @type {TextContent} What the text runs were built from (once rendered).
+   */
+  get textContent() {
+    return {
+      items: this.#items,
+      styles: this.#styles,
+      lang: this.#lang,
+    };
   }
 
   /**

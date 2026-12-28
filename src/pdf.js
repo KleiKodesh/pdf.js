@@ -90,6 +90,7 @@ import { HighlightOutliner } from "./display/editor/drawers/highlight.js";
 import { isValidExplicitDest } from "./display/api_utils.js";
 import { MathClamp } from "./shared/math_clamp.js";
 import { OutputScale } from "./display/output_scale.js";
+import { PDFStartDocument } from "./display/start_document.js";
 import { SignatureExtractor } from "./display/editor/drawers/signaturedraw.js";
 import { TextLayer } from "./display/text_layer.js";
 import { TextLayerImages } from "./display/text_layer_images.js";
@@ -148,6 +149,7 @@ globalThis.pdfjsLib = {
   PasswordResponses,
   PDFDataRangeTransport,
   PDFDateString,
+  PDFStartDocument,
   PDFWorker,
   PermissionFlag,
   PixelsPerInch,
@@ -215,6 +217,7 @@ export {
   PasswordResponses,
   PDFDataRangeTransport,
   PDFDateString,
+  PDFStartDocument,
   PDFWorker,
   PermissionFlag,
   PixelsPerInch,

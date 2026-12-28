@@ -18,20 +18,39 @@ import { assert, createPromiseCapability } from "../shared/util.js";
 import { MathClamp } from "../shared/math_clamp.js";
 import { Stream } from "./stream.js";
 
+/**
+ * Consecutive bytes of the file that are in memory.
+ * @typedef {object} Segment
+ * @property {number} begin
+ * @property {number} end - After the last byte that was received.
+ * @property {Uint8Array} bytes - The first one is the one at `begin`.
+ */
+
+/**
+ * Only the parts of the file that were received are in memory, as they came
+ * (usually many chunks at once): there is no buffer for the whole file, hence
+ * no `bytes`.
+ */
 class ChunkedStream extends Stream {
   progressiveDataLength = 0;
 
-  _lastSuccessfulEnsureByteChunk = -1; // Single-entry cache
-
   _loadedChunks = new Set();
+
+  /** @type {Map<number, Segment>} By chunk. */
+  _segments = new Map();
+
+  /** @type {Segment | null} The one read last. */
+  _segment = null;
 
   constructor(length, chunkSize, manager) {
     super(
-      /* arrayBuffer = */ new Uint8Array(length),
+      /* arrayBuffer = */ new Uint8Array(0),
       /* start = */ 0,
       /* length = */ length,
       /* dict = */ null
     );
+    this.bytes = null;
+    this.fileLength = length;
 
     this.chunkSize = chunkSize;
     this.numChunks = Math.ceil(length / chunkSize);
@@ -67,7 +86,7 @@ class ChunkedStream extends Stream {
     // Using `this.length` is inaccurate here since `this.start` can be moved
     // (see the `moveStart` method).
     const end = begin + chunk.byteLength;
-    if (end % chunkSize !== 0 && end !== this.bytes.length) {
+    if (end % chunkSize !== 0 && end !== this.fileLength) {
       throw new Error(`Bad end offset: ${end}`);
     }
 
@@ -77,18 +96,22 @@ class ChunkedStream extends Stream {
         "onReceiveData - expected an ArrayBuffer."
       );
     }
-    this.bytes.set(new Uint8Array(chunk), begin);
+    const segment = { begin, end, bytes: new Uint8Array(chunk) };
     const beginChunk = Math.floor(begin / chunkSize);
     const endChunk = Math.floor((end - 1) / chunkSize) + 1;
 
     for (let curChunk = beginChunk; curChunk < endChunk; ++curChunk) {
-      this._loadedChunks.add(curChunk);
+      if (!this._loadedChunks.has(curChunk)) {
+        this._loadedChunks.add(curChunk);
+        this._segments.set(curChunk, segment);
+      }
     }
   }
 
   onReceiveProgressiveData(data) {
+    const { chunkSize } = this;
     let position = this.progressiveDataLength;
-    const beginChunk = Math.floor(position / this.chunkSize);
+    const beginChunk = Math.floor(position / chunkSize);
 
     if (typeof PDFJSDev === "undefined" || PDFJSDev.test("TESTING")) {
       assert(
@@ -96,13 +119,26 @@ class ChunkedStream extends Stream {
         "onReceiveProgressiveData - expected an ArrayBuffer."
       );
     }
-    this.bytes.set(new Uint8Array(data), position);
-    position += data.byteLength;
+    const bytes = new Uint8Array(data);
+    for (let i = 0, ii = bytes.length; i < ii;) {
+      const chunk = Math.floor(position / chunkSize),
+        begin = chunk * chunkSize;
+      const length = Math.min(ii - i, begin + chunkSize - position);
+      if (!this._loadedChunks.has(chunk)) {
+        const segment = this._segments.getOrInsertComputed(chunk, () => ({
+          begin,
+          end: begin,
+          bytes: new Uint8Array(Math.min(chunkSize, this.fileLength - begin)),
+        }));
+        segment.bytes.set(bytes.subarray(i, i + length), position - begin);
+        segment.end = position + length;
+      }
+      i += length;
+      position += length;
+    }
     this.progressiveDataLength = position;
     const endChunk =
-      position >= this.end
-        ? this.numChunks
-        : Math.floor(position / this.chunkSize);
+      position >= this.end ? this.numChunks : Math.floor(position / chunkSize);
 
     for (let curChunk = beginChunk; curChunk < endChunk; ++curChunk) {
       this._loadedChunks.add(curChunk);
@@ -115,17 +151,9 @@ class ChunkedStream extends Stream {
     }
 
     const chunk = Math.floor(pos / this.chunkSize);
-    if (
-      chunk > this.numChunks ||
-      chunk === this._lastSuccessfulEnsureByteChunk
-    ) {
-      return;
-    }
-
-    if (!this._loadedChunks.has(chunk)) {
+    if (chunk < this.numChunks && !this._loadedChunks.has(chunk)) {
       throw new MissingDataException(pos, pos + 1);
     }
-    this._lastSuccessfulEnsureByteChunk = chunk;
   }
 
   ensureRange(begin, end) {
@@ -168,10 +196,46 @@ class ChunkedStream extends Stream {
     if (pos >= this.end) {
       return -1;
     }
-    if (pos >= this.progressiveDataLength) {
+    let segment = this._segment;
+    if (segment === null || pos < segment.begin || pos >= segment.end) {
       this.ensureByte(pos);
+      segment = this._segment = this._segments.get(
+        Math.floor(pos / this.chunkSize)
+      );
+      if (!segment) {
+        this._segment = null;
+        return -1; // After the end of the file (a corrupt length).
+      }
     }
-    return this.bytes[this.pos++];
+    this.pos++;
+    return segment.bytes[pos - segment.begin];
+  }
+
+  /**
+   * The bytes of a range that is loaded: not copied when they came together.
+   */
+  _getLoadedRange(begin, end) {
+    // The end of a sub-stream comes from the file, and can be wrong.
+    end = Math.min(end, this.fileLength);
+    if (begin >= end) {
+      return new Uint8Array(0);
+    }
+    const { chunkSize, _segments } = this;
+    let segment = _segments.get(Math.floor(begin / chunkSize));
+    if (end <= segment.end) {
+      return segment.bytes.subarray(begin - segment.begin, end - segment.begin);
+    }
+    const bytes = new Uint8Array(end - begin);
+    for (let pos = begin; pos < end;) {
+      segment = _segments.get(Math.floor(pos / chunkSize));
+      const segmentEnd = Math.min(end, segment.end);
+      bytes.set(
+        segment.bytes.subarray(pos - segment.begin, segmentEnd - segment.begin),
+        pos - begin
+      );
+      pos = segmentEnd;
+    }
+    return bytes;
   }
 
   getBytes(length) {
@@ -182,7 +246,7 @@ class ChunkedStream extends Stream {
       this.ensureRange(pos, endPos);
     }
     this.pos = endPos;
-    return this.bytes.subarray(pos, endPos);
+    return this._getLoadedRange(pos, endPos);
   }
 
   getByteRange(begin, end) {
@@ -195,7 +259,15 @@ class ChunkedStream extends Stream {
     if (end > this.progressiveDataLength) {
       this.ensureRange(begin, end);
     }
-    return this.bytes.subarray(begin, end);
+    return this._getLoadedRange(begin, end);
+  }
+
+  clone() {
+    const { buffer, byteOffset, length } = this.getByteRange(
+      this.start,
+      this.end
+    );
+    return new Stream(buffer, byteOffset, length, this.dict?.clone());
   }
 
   makeSubStream(start, length, dict = null) {

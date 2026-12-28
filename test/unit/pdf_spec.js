@@ -80,6 +80,7 @@ import { GlobalWorkerOptions } from "../../src/display/worker_options.js";
 import { isValidExplicitDest } from "../../src/display/api_utils.js";
 import { MathClamp } from "../../src/shared/math_clamp.js";
 import { OutputScale } from "../../src/display/output_scale.js";
+import { PDFStartDocument } from "../../src/display/start_document.js";
 import { SignatureExtractor } from "../../src/display/editor/drawers/signaturedraw.js";
 import { TextLayer } from "../../src/display/text_layer.js";
 import { TextLayerImages } from "../../src/display/text_layer_images.js";
@@ -132,6 +133,7 @@ const expectedAPI = Object.freeze({
   PasswordResponses,
   PDFDataRangeTransport,
   PDFDateString,
+  PDFStartDocument,
   PDFWorker,
   PermissionFlag,
   PixelsPerInch,
