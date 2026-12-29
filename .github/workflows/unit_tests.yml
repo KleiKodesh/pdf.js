@@ -38,19 +38,25 @@ jobs:
     outputs:
       # Not worked out again by the test jobs: Windows checks files out with
       # other line endings.
-      key: ${{ steps.kept.outputs.cache-primary-key }}
+      key: ${{ steps.key.outputs.key }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      - name: Name it by its sources
+        id: key
+        env:
+          KEY: pdfium-glyph-emsdk-7.0.5-${{ hashFiles('external/pdfium_glyph/build.sh', 'external/pdfium_glyph/pdfium_glyph.c', 'external/pdfium_glyph/extract_tables.py') }}
+        run: echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
       - name: Look for a kept build
         id: kept
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: external/pdfium_glyph/pdfium_glyph.wasm
-          key: pdfium-glyph-emsdk-7.0.5-${{ hashFiles('external/pdfium_glyph/build.sh', 'external/pdfium_glyph/pdfium_glyph.c', 'external/pdfium_glyph/extract_tables.py') }}
+          key: ${{ steps.key.outputs.key }}
           enableCrossOsArchive: true
 
       - name: Build pdfium_glyph.wasm
