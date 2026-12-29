@@ -2740,10 +2740,7 @@ class CanvasGraphics {
       // CPDF_RenderStatus::ProcessText returns before loading any glyph
       // (cpdf_renderstatus.cpp L829-831 at 5eeb6e4b). Its outline is only
       // made when it also adds to the clip (mode 7).
-      if (
-        fillStrokeMode === TextRenderingMode.INVISIBLE &&
-        !isAddToPathSet
-      ) {
+      if (fillStrokeMode === TextRenderingMode.INVISIBLE && !isAddToPathSet) {
         return;
       }
       path = rasterizer.charPath(handle, character, pdfiumCode, pdfiumWidth);

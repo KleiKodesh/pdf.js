@@ -29,7 +29,43 @@ permissions:
   contents: read
 
 jobs:
+  # Text is drawn with pdfium_glyph.wasm, which is not committed: without it no
+  # text appears at all. Built once, and again only when its sources change.
+  glyph:
+    name: pdfium_glyph.wasm
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      # Not worked out again by the test jobs: Windows checks files out with
+      # other line endings.
+      key: ${{ steps.kept.outputs.cache-primary-key }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Look for a kept build
+        id: kept
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: external/pdfium_glyph/pdfium_glyph.wasm
+          key: pdfium-glyph-emsdk-7.0.5-${{ hashFiles('external/pdfium_glyph/build.sh', 'external/pdfium_glyph/pdfium_glyph.c', 'external/pdfium_glyph/extract_tables.py') }}
+          enableCrossOsArchive: true
+
+      - name: Build pdfium_glyph.wasm
+        if: steps.kept.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install 7.0.5
+          "$RUNNER_TEMP/emsdk/emsdk" activate 7.0.5
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          export PDFIUM_GLYPH_WORK="$RUNNER_TEMP/pg_work"
+          bash external/pdfium_glyph/build.sh
+
   test:
+    needs: glyph
+    timeout-minutes: 40
     name: ${{ matrix.os }} / ${{ matrix.browser }}
 
     strategy:
@@ -64,6 +100,14 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Get pdfium_glyph.wasm
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: external/pdfium_glyph/pdfium_glyph.wasm
+          key: ${{ needs.glyph.outputs.key }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
 
       - name: Restore cached PDF files
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

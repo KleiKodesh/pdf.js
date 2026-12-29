@@ -2848,7 +2848,11 @@ gulp.task("lint-licenses", function (done) {
   const NON_STANDARD_HEADER_FILES = new Set([
     // KleiKodesh's PDFium glyph files (Apache 2.0, KleiKodesh copyright).
     "src/core/pdfium_subst.js",
+    "src/core/pdfium_face_widths.js",
     "src/display/pdfium_glyph.js",
+    "src/display/start_document.js",
+    "src/shared/pdfium_glyph_utils.js",
+    "test/unit/chunked_stream_spec.js",
     "test/pdfium_subst/render_pdfjs.mjs",
     "examples/learning/helloworld.html",
     "examples/learning/helloworld64.html",
